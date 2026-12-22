@@ -16,7 +16,8 @@ FACT_LINE = re.compile(r"^\s*[-*]\s*\[(F\d+)\]\s*(.+)$", re.MULTILINE)
 HEADING = re.compile(r"^##\s+Cap[ií]tulo\s+(\d+)\b.*$", re.MULTILINE | re.IGNORECASE)
 HEDGE = re.compile(
     r"\b(teria|teriam|tradi[cç][aã]o|lenda|n[aã]o (?:\w+ )?(?:confirmad|comprovad)|segundo|dizem|vers[aã]o|"
-    r"sem prova|sem documento|h[aá] quem|conta-se|diz-se|supostamente)",
+    r"sem prova|sem documento|h[aá] quem|conta-se|diz-se|supostamente|"
+    r"n[aã]o (?:\w+ ){0,2}(?:encontrad|localizad|divulgad|consta|aparece|h[aá] (?:registro|prova|documento|outra)))",
     re.IGNORECASE,
 )
 SENTENCE_END = (".", "?", "!", "…", ":")

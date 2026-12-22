@@ -315,3 +315,15 @@ def test_agent_retries_when_title_is_unconfirmed(tmp_path):
     RoteiroAgent(provider, RULES)(c)
     assert len(provider.requests) == 2 and "titulo-nao-confirmado" in provider.requests[1].user
     assert (tmp_path / "titulo.txt").read_text(encoding="utf-8").strip().endswith("vermelha?")
+
+
+def test_negative_statements_count_as_hedges():
+    from memoria_pipeline.validators import HEDGE
+
+    for phrase in (
+        "O valor não foi encontrado nos acervos.",
+        "Não há registro confirmado disso.",
+        "Isso não aparece nos documentos.",
+    ):
+        assert HEDGE.search(phrase), phrase
+    assert not HEDGE.search("O nome veio da lama das estradas.")
