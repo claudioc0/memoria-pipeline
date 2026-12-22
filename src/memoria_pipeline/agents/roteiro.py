@@ -12,8 +12,7 @@ from importlib import resources
 from pathlib import Path
 
 from ..adapters import StageContext, StageResult
-from ..llm import LLMProvider, LLMRequest
-from ..state import Cost
+from ..llm import LLMProvider
 from ..validators import (
     Issue,
     RoteiroRules,
@@ -25,6 +24,7 @@ from ..validators import (
     strip_citations,
     validate_roteiro,
 )
+from .base import generate_validated, read_text_tolerant
 
 TITLE = re.compile(r"<titulo>(.*?)</titulo>", re.DOTALL)
 BODY = re.compile(r"<roteiro>(.*?)</roteiro>", re.DOTALL)
@@ -85,36 +85,34 @@ class RoteiroAgent:
         fatos_path = ctx.video_dir / "pesquisa" / "fatos.md"
         if not fatos_path.exists():
             raise FileNotFoundError(f"{fatos_path} não existe: rode o estágio 'fatos' antes")
-        fatos = fatos_path.read_text(encoding="utf-8")
+        fatos = read_text_tolerant(fatos_path)
         if not parse_facts(fatos):
             raise ValueError("fatos.md sem nenhum fato no formato '- [F01] texto'")
         rules = self._rules_for(ctx.video_dir)
 
-        total, draft, issues, title, attempts = Cost(), None, [], "", []
-        system = system_prompt()
-        for n in range(1, self.max_attempts + 1):
-            resp = self.provider.complete(
-                LLMRequest(system, self._user_prompt(fatos, ctx.feedback, draft, issues))
-            )
-            total.add(resp.cost())
-            try:
-                title, draft = parse_reply(resp.text)
-                issues = validate_roteiro(draft, fatos, rules)
-            except ValueError as exc:
-                issues = [Issue("formato", str(exc))]
-            attempts.append(
-                {"tentativa": n, "problemas": [i.line() for i in issues], "request_id": resp.request_id}
-            )
-            if not blocking(issues):
-                break
+        def retry(draft: str, problems: list[Issue]) -> str:
+            return self._user_prompt(fatos, ctx.feedback, draft, problems)
 
-        report = {"tentativas": attempts, "palavras": sum(p.words for p in paragraphs(draft or ""))}
+        gen = generate_validated(
+            self.provider,
+            system_prompt(),
+            self._user_prompt(fatos, ctx.feedback, None, []),
+            retry,
+            parse_reply,
+            lambda r: validate_roteiro(r[1], fatos, rules),
+            lambda r: r[1],
+            self.max_attempts,
+        )
+        title, draft = gen.value or ("", "")
+        issues, attempts, total = gen.issues, gen.attempts, gen.cost
+
+        report = {"tentativas": attempts, "palavras": sum(p.words for p in paragraphs(draft))}
         (ctx.video_dir / "roteiro.validacao.json").write_text(
             json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
         )
-        if blocking(issues):
-            (ctx.video_dir / "roteiro.rascunho.md").write_text(draft or "", encoding="utf-8")
-            raise ValidationFailed(blocking(issues), draft or "")
+        if not gen.ok:
+            (ctx.video_dir / "roteiro.rascunho.md").write_text(draft, encoding="utf-8")
+            raise ValidationFailed(blocking(issues) or issues, draft)
 
         front = ""
         existing = ctx.video_dir / "roteiro.md"
@@ -122,7 +120,6 @@ class RoteiroAgent:
             old = existing.read_text(encoding="utf-8")
             if old.startswith("---") and split_body(old) != old:
                 front = old[: len(old) - len(split_body(old))]
-        assert draft is not None
         (ctx.video_dir / "roteiro.md").write_text(front + strip_citations(draft), encoding="utf-8")
         (ctx.video_dir / "roteiro.fatos.json").write_text(
             json.dumps(

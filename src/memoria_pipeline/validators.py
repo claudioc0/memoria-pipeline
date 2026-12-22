@@ -198,3 +198,104 @@ def validate_roteiro(roteiro: str, fatos_md: str, rules: RoteiroRules | None = N
 
 def blocking(issues: list[Issue]) -> list[Issue]:
     return [i for i in issues if i.severity == "error"]
+
+
+# --- fatos.md -----------------------------------------------------------------------------------------------
+
+FACT_FULL = re.compile(
+    r"^\s*[-*]\s*\[(?P<id>[FN]\d+)\]\s*(?P<claim>.+?)\s*«(?P<quote>[^»]+)»\s*\(fonte:\s*(?P<source>[^)]+)\)\s*$"
+)
+NUMBER = re.compile(r"\d[\d.,/]*\d|\d")
+
+
+def norm(text: str) -> str:
+    """Minúsculas, sem pontuação, espaços colapsados: compara trechos apesar de quebras de linha do PDF."""
+    return " ".join(re.sub(r"[^\w]+", " ", text.lower()).split())
+
+
+def numbers(text: str) -> set[str]:
+    return {re.sub(r"\D", "", m) for m in NUMBER.findall(text)}
+
+
+@dataclass
+class FatosRules:
+    min_facts: int = 8
+    min_quote_words: int = 5
+    max_thesis_chars: int = 320
+
+
+def sections(md: str) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
+    current = ""
+    for line in md.splitlines():
+        if line.startswith("## "):
+            current = line[3:].strip().lower()
+            out[current] = []
+        elif current:
+            out[current].append(line)
+    return out
+
+
+def validate_fatos(fatos_md: str, dossie: str, rules: FatosRules | None = None) -> list[Issue]:
+    """Cada fato traz um trecho literal do dossiê entre « » e a fonte; o código confere os dois."""
+    rules = rules or FatosRules()
+    issues: list[Issue] = []
+    dossie_norm = norm(dossie)
+    seen: set[str] = set()
+    n_confirmed = 0
+
+    for raw in fatos_md.splitlines():
+        if not re.match(r"^\s*[-*]\s*\[[FN]\d+\]", raw):
+            continue
+        m = FACT_FULL.match(raw)
+        fid = re.search(r"\[([FN]\d+)\]", raw).group(1)  # type: ignore[union-attr]
+        if not m:
+            issues.append(
+                Issue("fato-formato", "use '- [F01] afirmação «trecho literal» (fonte: …)'", where=fid)
+            )
+            continue
+        if fid in seen:
+            issues.append(Issue("fato-formato", "identificador repetido", where=fid))
+        seen.add(fid)
+        quote, claim = m["quote"].strip(), m["claim"]
+        if len(quote.split()) < rules.min_quote_words:
+            issues.append(
+                Issue("fato-trecho", f"trecho com menos de {rules.min_quote_words} palavras", where=fid)
+            )
+        elif norm(quote) not in dossie_norm:
+            issues.append(
+                Issue("fato-trecho", f"trecho não aparece literalmente no dossiê: «{quote[:60]}…»", where=fid)
+            )
+        missing = numbers(claim) - numbers(quote)
+        if missing:
+            issues.append(
+                Issue(
+                    "fato-numero",
+                    f"número(s) {sorted(missing)} da afirmação não constam no trecho citado",
+                    where=fid,
+                )
+            )
+        if not m["source"].strip():
+            issues.append(Issue("fato-fonte", "fonte vazia", where=fid))
+        if fid.startswith("F"):
+            n_confirmed += 1
+
+    if n_confirmed < rules.min_facts:
+        issues.append(Issue("fatos", f"{n_confirmed} fatos confirmados; mínimo {rules.min_facts}"))
+
+    secs = sections(fatos_md)
+    for needed in ("linha do tempo", "divergências", "não confirmado", "tese"):
+        if needed not in secs:
+            issues.append(Issue("secao", f"falta a seção '## {needed.capitalize()}'"))
+    for line in secs.get("não confirmado", []):
+        if re.match(r"^\s*[-*]\s*\[F\d+\]", line):
+            issues.append(Issue("secao", "fato não confirmado deve usar o prefixo N (ex.: [N01]), nunca F"))
+    for line in secs.get("linha do tempo", []) + secs.get("divergências", []):
+        if re.match(r"^\s*[-*]\s*\[N\d+\]", line):
+            issues.append(Issue("secao", "fato [N..] só pode ficar na seção 'Não confirmado'"))
+    thesis = " ".join(ln.strip() for ln in secs.get("tese", []) if ln.strip())
+    if not thesis:
+        issues.append(Issue("tese", "tese vazia"))
+    elif len(thesis) > rules.max_thesis_chars or len(re.findall(r"[.!?](?:\s|$)", thesis)) > 2:
+        issues.append(Issue("tese", f"a tese deve ter 1–2 frases e até {rules.max_thesis_chars} caracteres"))
+    return issues
