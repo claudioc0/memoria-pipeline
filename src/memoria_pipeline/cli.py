@@ -22,10 +22,16 @@ from .state import VideoState
 def _registry(args: argparse.Namespace) -> Registry:
     if args.stub:
         return stub_registry()
+    registry: Registry = {}
     legacy = os.environ.get("MEMORIA_LEGACY_DIR")
     if legacy:
-        return legacy_registry(Path(legacy), os.environ.get("MEMORIA_RENDER_TMP"))
-    return {}
+        registry.update(legacy_registry(Path(legacy), os.environ.get("MEMORIA_RENDER_TMP")))
+    if getattr(args, "agents", False):  # chamadas reais à API: só quando pedido explicitamente
+        from .agents import agent_registry
+        from .llm import AnthropicProvider
+
+        registry.update(agent_registry(AnthropicProvider()))
+    return registry
 
 
 def _show(out: Outcome) -> int:
@@ -132,6 +138,9 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("slug")
         if name in ("run", "approve", "reject"):
             p.add_argument("--stub", action="store_true", help="adaptadores de mentira (demonstração)")
+            p.add_argument(
+                "--agents", action="store_true", help="liga os agentes de LLM (usa a API e gera custo)"
+            )
         if name in ("approve", "reject"):
             p.add_argument("--note", default="")
         p.set_defaults(fn=fn)

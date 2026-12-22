@@ -75,7 +75,7 @@ STAGES: tuple[StageSpec, ...] = (
         Kind.AGENT,
         needs=("fatos",),
         reads=("pesquisa/fatos.md", "regras do canal"),
-        writes=("roteiro.md", "video.yaml#titulo"),
+        writes=("roteiro.md", "roteiro.fatos.json", "titulo.txt"),
         gate=True,
         phase=3,
         validators=(

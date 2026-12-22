@@ -1,0 +1,184 @@
+from pathlib import Path
+
+import pytest
+
+from memoria_pipeline.adapters import StageContext
+from memoria_pipeline.agents import RoteiroAgent, ValidationFailed
+from memoria_pipeline.agents.roteiro import parse_reply
+from memoria_pipeline.llm import AnthropicProvider, FakeProvider, LLMError
+from memoria_pipeline.stages import BY_ID
+from memoria_pipeline.validators import RoteiroRules, validate_roteiro
+
+FATOS = """# Fatos
+- [F01] A empresa foi fundada em 1935 com quatro ônibus usados.
+- [F02] Em 1977 um novo dono repintou a frota de vermelho.
+"""
+RULES = RoteiroRules(min_words=20, max_words=400, min_cited_words=5)
+
+GOOD = """## Capítulo 1 — Começo
+
+Mil novecentos e trinta e cinco. Quatro ônibus usados e uma estrada de terra. [pausa 0.8] Quem fundou tudo isso? <!-- F01 -->
+
+> CENA: estrada de terra
+
+## Capítulo 2 — A virada
+
+Em setenta e sete, o novo dono pintou a frota inteira de vermelho. [pausa 1.0] Mas manteve o nome antigo da empresa. <!-- F02 -->
+"""
+
+
+def codes(issues):
+    return {i.code for i in issues}
+
+
+def test_good_script_has_no_blocking_issues():
+    assert [i for i in validate_roteiro(GOOD, FATOS, RULES) if i.severity == "error"] == []
+
+
+def test_pause_cutting_a_sentence_is_flagged():
+    bad = GOOD.replace(
+        "Quatro ônibus usados e uma estrada de terra. [pausa 0.8]",
+        "Quatro ônibus usados e [pausa 0.8] uma estrada.",
+    )
+    assert "frase-inteira" in codes(validate_roteiro(bad, FATOS, RULES))
+
+
+def test_unknown_fact_and_missing_citation():
+    bad = GOOD.replace("F02", "F99")
+    assert "fatos" in codes(validate_roteiro(bad, FATOS, RULES))
+    uncited = GOOD.replace(" <!-- F01 -->", "")
+    assert "fatos" in codes(validate_roteiro(uncited, FATOS, RULES))
+
+
+def test_tts_and_forbidden_and_digits():
+    bad = GOOD.replace("Quem fundou", "A S.A. E Encol fundou 3 vezes. Quem fundou")
+    found = validate_roteiro(
+        bad, FATOS, RoteiroRules(min_words=20, max_words=400, min_cited_words=5, forbidden_terms=("estrada",))
+    )
+    msgs = " ".join(i.message for i in found)
+    assert "Encóu" in msgs and "S.A." in msgs and "estrada" in msgs
+    assert any(i.severity == "warning" and "numerais" in i.message for i in found)
+
+
+def test_chapter_without_pause_and_reveal_term():
+    bad = GOOD.replace("[pausa 1.0] ", "")
+    assert "pausas" in codes(validate_roteiro(bad, FATOS, RULES))
+    rules = RoteiroRules(min_words=20, max_words=400, min_cited_words=5, reveal_terms=("vermelho",))
+    assert "pausas" in codes(validate_roteiro(GOOD, FATOS, rules))
+
+
+def test_first_minute_needs_question_and_pause():
+    no_q = GOOD.replace("Quem fundou tudo isso?", "Quem fundou tudo isso.")
+    assert "primeiro-minuto" in codes(validate_roteiro(no_q, FATOS, RULES))
+
+
+def test_word_count_bounds():
+    assert "contagem" in codes(validate_roteiro(GOOD, FATOS, RoteiroRules(min_words=500)))
+
+
+def test_parse_reply_requires_roteiro_block():
+    with pytest.raises(ValueError):
+        parse_reply("sem blocos")
+    title, body = parse_reply(f"<titulo>Por que sumiu?</titulo><roteiro>{GOOD}</roteiro>")
+    assert title == "Por que sumiu?" and body.startswith("## Capítulo 1")
+
+
+def reply(script: str) -> str:
+    return f"<titulo>Como a empresa virou vermelha?</titulo>\n<roteiro>\n{script}\n</roteiro>"
+
+
+def ctx(tmp_path: Path, feedback=None) -> StageContext:
+    (tmp_path / "pesquisa").mkdir()
+    (tmp_path / "pesquisa" / "fatos.md").write_text(FATOS, encoding="utf-8")
+    return StageContext(BY_ID["roteiro"], None, "demo", tmp_path, feedback or [])
+
+
+def test_agent_writes_clean_script_title_and_traceability(tmp_path):
+    (tmp_path / "roteiro.md").write_text("---\nvoz: X\n---\n\nvelho\n", encoding="utf-8")
+    provider = FakeProvider([reply(GOOD)])
+    result = RoteiroAgent(provider, RULES)(ctx(tmp_path))
+    text = (tmp_path / "roteiro.md").read_text(encoding="utf-8")
+    assert text.startswith("---\nvoz: X\n---") and "<!--" not in text and "[pausa 0.8]" in text
+    assert (tmp_path / "titulo.txt").read_text(encoding="utf-8").strip().endswith("vermelha?")
+    assert '"F02"' in (tmp_path / "roteiro.fatos.json").read_text(encoding="utf-8")
+    assert result.cost and result.cost.usd >= 0 and "1 tentativa" in result.note
+
+
+def test_agent_retries_with_issues_then_succeeds(tmp_path):
+    bad = GOOD.replace("[pausa 0.8] ", "")  # capítulo 1 sem pausa
+    provider = FakeProvider([reply(bad), reply(GOOD)])
+    result = RoteiroAgent(provider, RULES)(ctx(tmp_path))
+    assert len(provider.requests) == 2 and "2 tentativa" in result.note
+    assert "pausas" in provider.requests[1].user and "Rascunho anterior" in provider.requests[1].user
+
+
+def test_agent_fails_after_max_attempts_and_keeps_draft(tmp_path):
+    bad = GOOD.replace("<!-- F01 -->", "")
+    provider = FakeProvider([reply(bad)])
+    with pytest.raises(ValidationFailed) as exc:
+        RoteiroAgent(provider, RULES, max_attempts=2)(ctx(tmp_path))
+    assert len(provider.requests) == 2 and "fatos" in str(exc.value)
+    assert (tmp_path / "roteiro.rascunho.md").exists() and not (tmp_path / "roteiro.md").exists()
+
+
+def test_human_feedback_reaches_the_prompt(tmp_path):
+    provider = FakeProvider([reply(GOOD)])
+    RoteiroAgent(provider, RULES)(ctx(tmp_path, ["abertura fraca"]))
+    assert "abertura fraca" in provider.requests[0].user
+
+
+def test_missing_fatos_is_a_clear_error(tmp_path):
+    c = StageContext(BY_ID["roteiro"], None, "demo", tmp_path, [])
+    with pytest.raises(FileNotFoundError):
+        RoteiroAgent(FakeProvider(["x"]), RULES)(c)
+
+
+def test_proibidos_md_is_applied(tmp_path):
+    (tmp_path / "proibidos.md").write_text("- estrada\n", encoding="utf-8")
+    with pytest.raises(ValidationFailed):
+        RoteiroAgent(FakeProvider([reply(GOOD)]), RULES, max_attempts=1)(ctx(tmp_path))
+
+
+def test_cost_is_priced_from_usage():
+    class Msg:
+        stop_reason, model = "end_turn", "claude-opus-5-5"
+        content = (type("B", (), {"type": "text", "text": "oi"})(),)
+        usage = type("U", (), {"input_tokens": 1_000_000, "output_tokens": 100_000})()
+
+    class Stream:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def get_final_message(self):
+            return Msg()
+
+    client = type("C", (), {"messages": type("M", (), {"stream": staticmethod(lambda **kw: Stream())})()})()
+    resp = AnthropicProvider(client=client).complete(
+        __import__("memoria_pipeline.llm", fromlist=["LLMRequest"]).LLMRequest("s", "u")
+    )
+    assert resp.cost().usd == pytest.approx(4.0 + 2.0)
+
+
+def test_refusal_and_truncation_raise():
+    class Msg:
+        stop_reason, model, content = "refusal", "claude-opus-5-5", ()
+        usage = type("U", (), {"input_tokens": 1, "output_tokens": 1})()
+
+    class Stream:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def get_final_message(self):
+            return Msg()
+
+    client = type("C", (), {"messages": type("M", (), {"stream": staticmethod(lambda **kw: Stream())})()})()
+    from memoria_pipeline.llm import LLMRequest
+
+    with pytest.raises(LLMError):
+        AnthropicProvider(client=client).complete(LLMRequest("s", "u"))

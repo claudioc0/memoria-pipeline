@@ -1,0 +1,200 @@
+"""Validadores determinísticos do roteiro: o código decide se o agente acertou, não outro modelo.
+
+Formato do roteiro (Markdown): `## Capítulo N — título`, parágrafos de narração, `[pausa 0.8]` para pausas
+dramáticas, linhas `> CENA/FOTO/FONTE/DIREÇÃO` para a edição, e `<!-- F01,F07 -->` ao fim de cada parágrafo
+citando os fatos de `fatos.md` que o sustentam.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+PAUSE = re.compile(r"\[pausa(?:\s+[\d.,]+)?\]")
+CITATION = re.compile(r"<!--\s*(F\d+(?:\s*,\s*F\d+)*)\s*-->")
+FACT_LINE = re.compile(r"^\s*[-*]\s*\[(F\d+)\]\s*(.+)$", re.MULTILINE)
+HEADING = re.compile(r"^##\s+Cap[ií]tulo\s+(\d+)\b.*$", re.MULTILINE | re.IGNORECASE)
+SENTENCE_END = (".", "?", "!", "…", ":")
+CLOSERS = '"”»)'
+
+
+@dataclass(frozen=True)
+class Issue:
+    code: str
+    message: str
+    severity: str = "error"  # "error" bloqueia e volta ao agente; "warning" só informa
+    where: str = ""
+
+    def line(self) -> str:
+        loc = f" [{self.where}]" if self.where else ""
+        return f"{self.code}{loc}: {self.message}"
+
+
+@dataclass
+class RoteiroRules:
+    min_words: int = 900
+    max_words: int = 3600
+    first_minute_words: int = 160
+    min_cited_words: int = 12  # parágrafos com mais palavras que isto precisam citar fato
+    reveal_terms: tuple[str, ...] = ()
+    forbidden_terms: tuple[str, ...] = ()
+    tts_replacements: dict[str, str] = field(
+        default_factory=lambda: {"Joinville": "Joinvile", "Encol": "Encóu"}
+    )
+
+
+def parse_facts(fatos_md: str) -> dict[str, str]:
+    return {fid: text.strip() for fid, text in FACT_LINE.findall(fatos_md)}
+
+
+def parse_forbidden(proibidos_md: str) -> tuple[str, ...]:
+    terms = []
+    for raw in proibidos_md.splitlines():
+        line = raw.strip().lstrip("-*").strip()
+        if line and not line.startswith(("#", ">")):
+            terms.append(line)
+    return tuple(terms)
+
+
+@dataclass
+class Paragraph:
+    chapter: int
+    text: str  # narração com [pausa] preservado, sem citação
+    cited: tuple[str, ...]
+
+    @property
+    def words(self) -> int:
+        return len(PAUSE.sub(" ", self.text).split())
+
+
+def split_body(roteiro: str) -> str:
+    """Remove o front matter YAML, se houver."""
+    if roteiro.startswith("---"):
+        end = roteiro.find("\n---", 3)
+        if end != -1:
+            return roteiro[end + 4 :].lstrip("\n")
+    return roteiro
+
+
+def paragraphs(roteiro: str) -> list[Paragraph]:
+    chapter, out = 0, []
+    for raw in split_body(roteiro).splitlines():
+        line = raw.strip()
+        if not line or line.startswith(">"):
+            continue
+        heading = HEADING.match(line)
+        if heading:
+            chapter = int(heading.group(1))
+            continue
+        if line.startswith("#"):
+            continue
+        cited = tuple(f.strip() for m in CITATION.findall(line) for f in m.split(","))
+        text = CITATION.sub("", line).strip()
+        if text:
+            out.append(Paragraph(chapter, text, cited))
+    return out
+
+
+def strip_citations(roteiro: str) -> str:
+    """Versão limpa para a narração: sem citações, sem espaço sobrando ao fim da linha."""
+    return "\n".join(CITATION.sub("", ln).rstrip() for ln in roteiro.splitlines()) + "\n"
+
+
+def validate_roteiro(roteiro: str, fatos_md: str, rules: RoteiroRules | None = None) -> list[Issue]:
+    rules = rules or RoteiroRules()
+    facts = parse_facts(fatos_md)
+    paras = paragraphs(roteiro)
+    issues: list[Issue] = []
+
+    if not paras:
+        return [Issue("estrutura", "roteiro sem nenhum parágrafo de narração")]
+    if not HEADING.search(split_body(roteiro)):
+        issues.append(Issue("estrutura", "nenhum cabeçalho '## Capítulo N — título'"))
+
+    total = sum(p.words for p in paras)
+    if total < rules.min_words:
+        issues.append(Issue("contagem", f"{total} palavras; mínimo {rules.min_words}"))
+    if total > rules.max_words:
+        issues.append(Issue("contagem", f"{total} palavras; máximo {rules.max_words}"))
+
+    # Pausas: cada capítulo precisa de ao menos uma; termos de revelação vêm precedidos de pausa.
+    chapters = sorted({p.chapter for p in paras})
+    for ch in chapters:
+        if not any(PAUSE.search(p.text) for p in paras if p.chapter == ch):
+            issues.append(
+                Issue("pausas", "capítulo sem nenhuma [pausa] antes de uma revelação", where=f"cap {ch}")
+            )
+    for p in paras:
+        for term in rules.reveal_terms:
+            for m in re.finditer(re.escape(term), p.text, re.IGNORECASE):
+                before = p.text[max(0, m.start() - 60) : m.start()]
+                if not PAUSE.search(before):
+                    issues.append(
+                        Issue(
+                            "pausas", f"revelação '{term}' sem [pausa] logo antes", where=f"cap {p.chapter}"
+                        )
+                    )
+
+    # Frase inteira antes da pausa: o TTS gera sílaba fantasma se a pausa cortar a frase no meio.
+    for p in paras:
+        for m in PAUSE.finditer(p.text):
+            head = p.text[: m.start()].rstrip().rstrip(CLOSERS)
+            if head and not head.endswith(SENTENCE_END):
+                trecho = p.text[max(0, m.start() - 40) : m.start()].strip()
+                issues.append(
+                    Issue("frase-inteira", f"[pausa] corta a frase: '…{trecho}'", where=f"cap {p.chapter}")
+                )
+
+    narration = "\n".join(p.text for p in paras)
+    for bad, good in rules.tts_replacements.items():
+        if re.search(rf"\b{re.escape(bad)}\b", narration):
+            issues.append(Issue("tts", f"escreva '{good}' em vez de '{bad}' na narração"))
+    if re.search(r"S\.A\.\s+[EÉ]\b", narration):
+        issues.append(
+            Issue("tts", "nunca 'E'/'É' logo depois de 'S.A.': o TTS emenda na sigla; use 'S.A., porque…'")
+        )
+    if re.search(r"\d", narration):
+        issues.append(Issue("tts", "numerais na narração: escreva por extenso", severity="warning"))
+
+    for term in rules.forbidden_terms:
+        if re.search(rf"\b{re.escape(term)}\b", narration, re.IGNORECASE):
+            issues.append(Issue("proibido", f"termo proibido para este vídeo: '{term}'"))
+
+    # Só fatos de fatos.md: cada citação existe, e parágrafo substancial sem citação não é aceito.
+    for p in paras:
+        for fid in p.cited:
+            if fid not in facts:
+                issues.append(
+                    Issue("fatos", f"cita {fid}, que não existe em fatos.md", where=f"cap {p.chapter}")
+                )
+        if p.words >= rules.min_cited_words and not p.cited:
+            issues.append(
+                Issue("fatos", f"parágrafo sem citação de fato: '{p.text[:50]}…'", where=f"cap {p.chapter}")
+            )
+
+    # Primeiro minuto: gancho em forma de pergunta e ao menos uma pausa.
+    words, kept = 0, []
+    for p in paras:
+        for token in p.text.split():
+            kept.append(token)
+            if not PAUSE.fullmatch(token) and not token.startswith("[pausa") and not token.endswith("]"):
+                words += 1
+            if words >= rules.first_minute_words:
+                break
+        if words >= rules.first_minute_words:
+            break
+    opening = " ".join(kept)
+    if "?" not in opening:
+        issues.append(
+            Issue("primeiro-minuto", f"nenhuma pergunta nas primeiras {rules.first_minute_words} palavras")
+        )
+    if not PAUSE.search(opening):
+        issues.append(
+            Issue("primeiro-minuto", f"nenhuma [pausa] nas primeiras {rules.first_minute_words} palavras")
+        )
+
+    return issues
+
+
+def blocking(issues: list[Issue]) -> list[Issue]:
+    return [i for i in issues if i.severity == "error"]
