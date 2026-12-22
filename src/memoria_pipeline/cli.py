@@ -26,11 +26,11 @@ def _registry(args: argparse.Namespace) -> Registry:
     legacy = os.environ.get("MEMORIA_LEGACY_DIR")
     if legacy:
         registry.update(legacy_registry(Path(legacy), os.environ.get("MEMORIA_RENDER_TMP")))
-    if getattr(args, "agents", False):  # chamadas reais à API: só quando pedido explicitamente
+    if getattr(args, "agents", None) is not None:  # chamadas reais à API: só quando pedido explicitamente
         from .agents import agent_registry
-        from .llm import AnthropicProvider
+        from .llm import provider_from_env
 
-        registry.update(agent_registry(AnthropicProvider()))
+        registry.update(agent_registry(provider_from_env(args.agents or None)))
     return registry
 
 
@@ -139,7 +139,12 @@ def main(argv: list[str] | None = None) -> int:
         if name in ("run", "approve", "reject"):
             p.add_argument("--stub", action="store_true", help="adaptadores de mentira (demonstração)")
             p.add_argument(
-                "--agents", action="store_true", help="liga os agentes de LLM (usa a API e gera custo)"
+                "--agents",
+                nargs="?",
+                const="",
+                default=None,
+                metavar="PROVEDOR",
+                help="liga os agentes de LLM (gemini, o padrão, ou anthropic); usa a API e pode gerar custo",
             )
         if name in ("approve", "reject"):
             p.add_argument("--note", default="")

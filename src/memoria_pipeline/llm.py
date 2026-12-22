@@ -6,8 +6,11 @@ permite testar os agentes sem rede, sem chave e sem custo.
 
 from __future__ import annotations
 
+import json
 import os
 import time
+import urllib.error
+import urllib.request
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
@@ -101,6 +104,102 @@ class AnthropicProvider:
             seconds=time.monotonic() - started,
             request_id=getattr(message, "_request_id", None),
         )
+
+
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+_BLOCKED = {"SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION", "IMAGE_SAFETY"}
+
+Transport = Callable[[str, dict[str, str], dict, float], dict]
+
+
+def _http_transport(url: str, headers: dict[str, str], body: dict, timeout: float) -> dict:
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read())
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")[:300]
+        raise LLMError(f"HTTP {exc.code} do Gemini: {detail}") from exc
+    except urllib.error.URLError as exc:
+        raise LLMError(f"falha de rede ao chamar o Gemini: {exc.reason}") from exc
+
+
+class GeminiProvider:
+    """Provedor Gemini por REST (stdlib, sem SDK). A chave vem de GEMINI_API_KEY e vai só no cabeçalho.
+
+    O modelo é obrigatório (argumento ou MEMORIA_MODEL): ids de modelo mudam, então não há padrão chutado.
+    Sem tabela de preço, `usd` fica em 0 e só os tokens são contabilizados.
+    """
+
+    def __init__(
+        self,
+        model: str | None = None,
+        api_key: str | None = None,
+        transport: Transport | None = None,
+        timeout: float = 600.0,
+        retries: int = 3,
+        sleep: Callable[[float], None] = time.sleep,
+    ):
+        self.model = model or os.environ.get("MEMORIA_MODEL", "")
+        if not self.model:
+            raise LLMError(
+                "defina o modelo do Gemini em MEMORIA_MODEL (ex.: o id de um modelo de texto da sua conta)"
+            )
+        self._key, self._transport, self._timeout = api_key, transport or _http_transport, timeout
+        self._retries, self._sleep = retries, sleep
+
+    def complete(self, request: LLMRequest) -> LLMResponse:
+        key = self._key or os.environ.get("GEMINI_API_KEY")
+        if not key:
+            raise LLMError("GEMINI_API_KEY não definida")
+        body = {
+            "systemInstruction": {"parts": [{"text": request.system}]},
+            "contents": [{"role": "user", "parts": [{"text": request.user}]}],
+            "generationConfig": {"maxOutputTokens": request.max_tokens},
+        }
+        headers = {"x-goog-api-key": key, "Content-Type": "application/json"}
+        url = GEMINI_URL.format(model=self.model)
+        started = time.monotonic()
+        for attempt in range(self._retries):
+            try:
+                data = self._transport(url, headers, body, self._timeout)
+                break
+            except LLMError as exc:
+                transient = any(f"HTTP {c}" in str(exc) for c in (429, 500, 502, 503, 504))
+                if not transient or attempt == self._retries - 1:
+                    raise
+                self._sleep(2.0 * 2**attempt)
+        block = (data.get("promptFeedback") or {}).get("blockReason")
+        if block:
+            raise LLMError(f"pedido bloqueado pelo Gemini ({block})")
+        candidates = data.get("candidates") or []
+        if not candidates:
+            raise LLMError("resposta do Gemini sem candidatos")
+        cand = candidates[0]
+        reason = cand.get("finishReason", "STOP")
+        if reason == "MAX_TOKENS":
+            raise LLMError("resposta cortada por max_tokens; aumente o limite")
+        if reason in _BLOCKED:
+            raise LLMError(f"resposta bloqueada pelo Gemini ({reason})")
+        text = "".join(part.get("text", "") for part in (cand.get("content") or {}).get("parts", []))
+        usage = data.get("usageMetadata") or {}
+        return LLMResponse(
+            text=text,
+            model=self.model,
+            input_tokens=usage.get("promptTokenCount", 0),
+            output_tokens=usage.get("candidatesTokenCount", 0) + usage.get("thoughtsTokenCount", 0),
+            seconds=time.monotonic() - started,
+        )
+
+
+def provider_from_env(name: str | None = None) -> LLMProvider:
+    """`gemini` (padrão) ou `anthropic`, escolhido por argumento ou MEMORIA_PROVIDER."""
+    name = (name or os.environ.get("MEMORIA_PROVIDER", "gemini")).lower()
+    if name == "gemini":
+        return GeminiProvider()
+    if name == "anthropic":
+        return AnthropicProvider()
+    raise LLMError(f"provedor desconhecido: {name} (use gemini ou anthropic)")
 
 
 class FakeProvider:

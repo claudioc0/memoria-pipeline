@@ -182,3 +182,72 @@ def test_refusal_and_truncation_raise():
 
     with pytest.raises(LLMError):
         AnthropicProvider(client=client).complete(LLMRequest("s", "u"))
+
+
+def _gemini(responses, **kw):
+    from memoria_pipeline.llm import GeminiProvider
+
+    calls = []
+
+    def transport(url, headers, body, timeout):
+        calls.append((url, headers, body))
+        r = responses[min(len(calls) - 1, len(responses) - 1)]
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+    return GeminiProvider(model="m-x", api_key="k", transport=transport, sleep=lambda s: None, **kw), calls
+
+
+OK = {
+    "candidates": [{"content": {"parts": [{"text": "ola "}, {"text": "mundo"}]}, "finishReason": "STOP"}],
+    "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 4, "thoughtsTokenCount": 6},
+}
+
+
+def test_gemini_request_shape_and_parsing():
+    from memoria_pipeline.llm import LLMRequest
+
+    prov, calls = _gemini([OK])
+    resp = prov.complete(LLMRequest("sis", "usr", max_tokens=99))
+    url, headers, body = calls[0]
+    assert url.endswith("/models/m-x:generateContent") and "k" not in url
+    assert headers["x-goog-api-key"] == "k"
+    assert (
+        body["systemInstruction"]["parts"][0]["text"] == "sis"
+        and body["generationConfig"]["maxOutputTokens"] == 99
+    )
+    assert resp.text == "ola mundo" and (resp.input_tokens, resp.output_tokens) == (10, 10)
+
+
+def test_gemini_retries_transient_then_succeeds_and_blocks_are_errors():
+    from memoria_pipeline.llm import LLMRequest
+
+    prov, calls = _gemini([LLMError("HTTP 429 do Gemini: cota"), OK])
+    assert prov.complete(LLMRequest("s", "u")).text == "ola mundo" and len(calls) == 2
+    for bad, msg in (
+        ({"promptFeedback": {"blockReason": "SAFETY"}}, "bloqueado"),
+        ({"candidates": [{"finishReason": "MAX_TOKENS"}]}, "max_tokens"),
+        ({"candidates": [{"finishReason": "SAFETY"}]}, "bloqueada"),
+        ({"candidates": []}, "sem candidatos"),
+    ):
+        prov, _ = _gemini([bad])
+        with pytest.raises(LLMError, match=msg):
+            prov.complete(LLMRequest("s", "u"))
+    prov, calls = _gemini([LLMError("HTTP 400 do Gemini: x")])
+    with pytest.raises(LLMError):
+        prov.complete(LLMRequest("s", "u"))
+    assert len(calls) == 1  # erro permanente não repete
+
+
+def test_gemini_requires_model_and_key(monkeypatch):
+    from memoria_pipeline.llm import GeminiProvider, LLMRequest, provider_from_env
+
+    monkeypatch.delenv("MEMORIA_MODEL", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    with pytest.raises(LLMError, match="MEMORIA_MODEL"):
+        GeminiProvider()
+    with pytest.raises(LLMError, match="GEMINI_API_KEY"):
+        GeminiProvider(model="m", transport=lambda *a: OK).complete(LLMRequest("s", "u"))
+    with pytest.raises(LLMError, match="desconhecido"):
+        provider_from_env("x")
