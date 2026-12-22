@@ -35,6 +35,7 @@ class RoteiroRules:
     min_words: int = 900
     max_words: int = 3600
     first_minute_words: int = 160
+    check_numbers: bool = True
     min_cited_words: int = 12  # parágrafos com mais palavras que isto precisam citar fato
     reveal_terms: tuple[str, ...] = ()
     forbidden_terms: tuple[str, ...] = ()
@@ -193,6 +194,11 @@ def validate_roteiro(roteiro: str, fatos_md: str, rules: RoteiroRules | None = N
         issues.append(
             Issue("primeiro-minuto", f"nenhuma [pausa] nas primeiras {rules.first_minute_words} palavras")
         )
+
+    if rules.check_numbers:
+        from .numeros import check_numbers  # importação tardia: numeros.py usa tipos deste módulo
+
+        issues += check_numbers(paras, "\n".join(facts.values()))
 
     return issues
 
