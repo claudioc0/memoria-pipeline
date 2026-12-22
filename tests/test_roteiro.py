@@ -251,3 +251,7 @@ def test_gemini_requires_model_and_key(monkeypatch):
         GeminiProvider(model="m", transport=lambda *a: OK).complete(LLMRequest("s", "u"))
     with pytest.raises(LLMError, match="desconhecido"):
         provider_from_env("x")
+
+
+def test_pause_duration_digits_are_not_flagged_as_numerals():
+    assert not any("numerais" in i.message for i in validate_roteiro(GOOD, FATOS, RULES))

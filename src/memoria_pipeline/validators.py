@@ -153,7 +153,7 @@ def validate_roteiro(roteiro: str, fatos_md: str, rules: RoteiroRules | None = N
         issues.append(
             Issue("tts", "nunca 'E'/'É' logo depois de 'S.A.': o TTS emenda na sigla; use 'S.A., porque…'")
         )
-    if re.search(r"\d", narration):
+    if re.search(r"\d", PAUSE.sub(" ", narration)):  # o 0.8 de [pausa 0.8] não conta
         issues.append(Issue("tts", "numerais na narração: escreva por extenso", severity="warning"))
 
     for term in rules.forbidden_terms:
