@@ -9,10 +9,14 @@ dependencies = [
     "pydantic>=2.7",
     "pyyaml>=6",
     "langgraph>=0.2",
+    "langgraph-checkpoint-sqlite>=2",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.5"]
+
+[project.scripts]
+memoria-pipeline = "memoria_pipeline.cli:main"
 
 [build-system]
 requires = ["hatchling"]

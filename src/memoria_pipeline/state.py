@@ -133,6 +133,7 @@ class VideoState(BaseModel):
     voz: str = "Algenib"
     motor_voz: str = "gemini"
     climas: dict[int, str] = Field(default_factory=dict)
+    chapters: list[str] = Field(default_factory=list)  # ids dos capítulos ("01", "02", ...)
     order: list[str] = Field(default_factory=list)  # ordem topológica dos estágios
     stages: dict[str, StageRecord] = Field(default_factory=dict)
     decisions: list[GateDecision] = Field(default_factory=list)

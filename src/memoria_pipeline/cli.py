@@ -1,0 +1,146 @@
+"""Linha de comando: init, import-legacy, status, run, approve, reject, events.
+
+Adaptadores: `--stub` percorre o grafo inteiro sem custo (demonstração); com `MEMORIA_LEGACY_DIR` apontando para a
+pasta do pipeline original, os estágios determinísticos rodam os scripts de lá; sem nenhum dos dois, todo estágio vira
+passo manual (o grafo para e pede ao humano).
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from pathlib import Path
+
+from .adapters import Registry, legacy_registry, stub_registry
+from .events import EventLog
+from .legacy import import_video_yaml
+from .runner import Outcome, Runner
+from .state import VideoState
+
+
+def _registry(args: argparse.Namespace) -> Registry:
+    if args.stub:
+        return stub_registry()
+    legacy = os.environ.get("MEMORIA_LEGACY_DIR")
+    if legacy:
+        return legacy_registry(Path(legacy), os.environ.get("MEMORIA_RENDER_TMP"))
+    return {}
+
+
+def _show(out: Outcome) -> int:
+    if out.kind == "gate":
+        g = out.gate or {}
+        where = f"{g['stage']}" + (f" (capítulo {g['item']})" if g.get("item") else "")
+        tipo = "PASSO MANUAL: faça e aprove" if g.get("gate") == "manual" else "APROVAÇÃO"
+        print(f"\n⏸  {tipo} — {g['title']} [{where}]")
+        for a in g.get("artifacts", []):
+            print(f"   artefato: {a}")
+        if g.get("writes") and g.get("gate") == "manual":
+            print(f"   esperado: {', '.join(g['writes'])}")
+        if g.get("note"):
+            print(f"   nota: {g['note']}")
+        print('   → `approve` ou `reject --note "o que ajustar"`')
+        return 0
+    if out.kind == "failed":
+        print(f"\n✖ falhou em {out.failed}\n   corrija e rode `run` de novo para tentar outra vez")
+        return 1
+    print("\n✔ todos os estágios concluídos")
+    return 0
+
+
+def _runner(args: argparse.Namespace) -> Runner:
+    return Runner(Path(args.runs_dir) / args.slug, _registry(args))
+
+
+def cmd_init(args: argparse.Namespace) -> int:
+    chapters = [f"{i:02d}" for i in range(1, args.chapters + 1)]
+    run_dir = Runner.init(Path(args.runs_dir), args.slug, args.tema, chapters)
+    print(f"execução criada: {run_dir}")
+    return 0
+
+
+def cmd_import(args: argparse.Namespace) -> int:
+    st = import_video_yaml(Path(args.video_yaml))
+    st.chapters = [f"{i:02d}" for i in range(1, args.chapters + 1)]
+    run_dir = Path(args.runs_dir) / st.slug
+    st.save(run_dir / "state.yaml")
+    print(f"importado: {st.slug} → {run_dir / 'state.yaml'}")
+    return 0
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    st = VideoState.load(Path(args.runs_dir) / args.slug / "state.yaml")
+    print(f"{st.slug} — {st.tema}")
+    for s in st.order:
+        rec = st.stages[s]
+        extra = f"  ({len(rec.items)} capítulos)" if rec.items else ""
+        tent = f"  tentativas: {rec.attempts}" if rec.attempts else ""
+        print(f"  {st.status_of(s).value:18} {s}{extra}{tent}")
+    c = st.total_cost()
+    print(f"custo: {c.input_tokens} tokens in / {c.output_tokens} out · US$ {c.usd:.2f} · {c.seconds:.0f}s")
+    return 0
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    r = _runner(args)
+    try:
+        return _show(r.run())
+    finally:
+        r.close()
+
+
+def cmd_decide(args: argparse.Namespace, approve: bool) -> int:
+    r = _runner(args)
+    try:
+        return _show(r.decide(approve, args.note or ""))
+    finally:
+        r.close()
+
+
+def cmd_events(args: argparse.Namespace) -> int:
+    for e in EventLog(Path(args.runs_dir) / args.slug / "events.jsonl").read():
+        rest = {k: v for k, v in e.items() if k not in ("at", "event")}
+        print(e["at"], e["event"], rest)
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="memoria-pipeline", description=__doc__.split("\n")[0])
+    ap.add_argument("--runs-dir", default="runs", help="pasta das execuções (padrão: ./runs)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("init", help="cria uma execução")
+    p.add_argument("slug")
+    p.add_argument("--tema", required=True)
+    p.add_argument("--chapters", type=int, default=7)
+    p.set_defaults(fn=cmd_init)
+
+    p = sub.add_parser("import-legacy", help="cria uma execução a partir de um video.yaml antigo")
+    p.add_argument("video_yaml")
+    p.add_argument("--chapters", type=int, default=7)
+    p.set_defaults(fn=cmd_import)
+
+    for name, fn, helptext in (
+        ("status", cmd_status, "estado de cada estágio"),
+        ("run", cmd_run, "roda até o próximo portão"),
+        ("approve", lambda a: cmd_decide(a, True), "aprova o portão pendente"),
+        ("reject", lambda a: cmd_decide(a, False), "rejeita o portão pendente (use --note)"),
+        ("events", cmd_events, "log de eventos"),
+    ):
+        p = sub.add_parser(name, help=helptext)
+        p.add_argument("slug")
+        if name in ("run", "approve", "reject"):
+            p.add_argument("--stub", action="store_true", help="adaptadores de mentira (demonstração)")
+        if name in ("approve", "reject"):
+            p.add_argument("--note", default="")
+        p.set_defaults(fn=fn)
+
+    args = ap.parse_args(argv)
+    if args.cmd in ("status", "events"):
+        args.stub = False
+    return args.fn(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
