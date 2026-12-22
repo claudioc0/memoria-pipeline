@@ -59,7 +59,7 @@ class RoteiroAgent:
         rules = self.rules or RoteiroRules()
         prohibited = video_dir / "proibidos.md"
         if prohibited.exists():
-            extra = parse_forbidden(prohibited.read_text(encoding="utf-8"))
+            extra = parse_forbidden(read_text_tolerant(prohibited))
             rules = RoteiroRules(**{**rules.__dict__, "forbidden_terms": rules.forbidden_terms + extra})
         return rules
 

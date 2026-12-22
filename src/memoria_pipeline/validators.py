@@ -48,11 +48,12 @@ def parse_facts(fatos_md: str) -> dict[str, str]:
 
 
 def parse_forbidden(proibidos_md: str) -> tuple[str, ...]:
-    terms = []
+    """Só linhas no formato `termos: extinta, extinto` são verificáveis por código; o resto é prosa para o humano."""
+    terms: list[str] = []
     for raw in proibidos_md.splitlines():
-        line = raw.strip().lstrip("-*").strip()
-        if line and not line.startswith(("#", ">")):
-            terms.append(line)
+        m = re.match(r"^\s*[-*]?\s*termos:\s*(.+)$", raw, re.IGNORECASE)
+        if m:
+            terms += [t.strip() for t in m.group(1).split(",") if t.strip()]
     return tuple(terms)
 
 

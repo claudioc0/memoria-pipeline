@@ -134,7 +134,9 @@ def test_missing_fatos_is_a_clear_error(tmp_path):
 
 
 def test_proibidos_md_is_applied(tmp_path):
-    (tmp_path / "proibidos.md").write_text("- estrada\n", encoding="utf-8")
+    (tmp_path / "proibidos.md").write_text(
+        "## Proibido\n- prosa que não é termo\n- termos: estrada, ponte\n", encoding="utf-8"
+    )
     with pytest.raises(ValidationFailed):
         RoteiroAgent(FakeProvider([reply(GOOD)]), RULES, max_attempts=1)(ctx(tmp_path))
 
@@ -255,3 +257,11 @@ def test_gemini_requires_model_and_key(monkeypatch):
 
 def test_pause_duration_digits_are_not_flagged_as_numerals():
     assert not any("numerais" in i.message for i in validate_roteiro(GOOD, FATOS, RULES))
+
+
+def test_only_termos_lines_are_machine_checked():
+    from memoria_pipeline.validators import parse_forbidden
+
+    md = "## Proibido\n- Dizer que a lenda é fato.\n- termos: extinta, extinto\ntermos: falida\n"
+    assert parse_forbidden(md) == ("extinta", "extinto", "falida")
+    assert parse_forbidden("- só prosa\n") == ()
