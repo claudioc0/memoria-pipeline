@@ -159,41 +159,68 @@ def fact_values(text: str) -> set[float]:
     return values
 
 
-def _derivation(v: float, pool: list[float]) -> tuple[float, float] | None:
-    """Par de valores dos fatos cuja diferença é v; diferenças pequenas preferem pares de anos."""
-    best: tuple[float, float] | None = None
-    for a in pool:
-        for b in pool:
+def duration_values(text: str) -> set[float]:
+    """Números dos fatos que vêm seguidos de uma unidade de tempo ("dezesseis anos")."""
+    out = {s.value for s in spoken_numbers(text) if s.next_word in DURATIONS}
+    tokens = [t.lower() for t in TOKEN.findall(text)]
+    for i, tok in enumerate(tokens[:-1]):
+        if re.fullmatch(r"\d[\d.,]*\d|\d", tok) and tokens[i + 1] in DURATIONS:
+            out.add(round(_digits_value(tok), 6))
+    return out
+
+
+def _years(known: set[float]) -> list[float]:
+    return sorted(v for v in known if 1000 <= v <= 2100 and v == int(v))
+
+
+def _year_gap(v: float, years: list[float]) -> tuple[float, float] | None:
+    for a in years:
+        for b in years:
             if a > b and abs((a - b) - v) < 1e-6:
-                if v < 200 and 1000 <= b and a <= 2100:
-                    return a, b
-                best = best or (a, b)
-    return best
+                return a, b
+    return None
+
+
+def _sig(v: float) -> int:
+    return len(f"{v:.6f}".replace(".", "").strip("0")) if v else 0
 
 
 def check_numbers(paras: list[Paragraph], facts_text: str, small_count_max: int = 10) -> list[Issue]:
+    """Regras:
+    - duração ("três anos"): vem de uma duração dos fatos ou é a diferença entre dois anos (aviso);
+    - demais números: constam nos fatos (ou são ano abreviado), ou arredondam um valor grande (aviso);
+    - contagens pequenas de narrativa ("quatro famílias") não são conferidas.
+    """
     known = fact_values(facts_text)
-    pool = sorted(v for v in known if v < 10**7)
+    durations = duration_values(facts_text)
+    years = _years(known)
     issues: list[Issue] = []
     for p in paras:
         where = f"cap {p.chapter}"
         for sp in spoken_numbers(PAUSE.sub(" ", p.text)):
             v = sp.value
+            if sp.next_word in DURATIONS:
+                if v in durations:
+                    continue
+                gap = _year_gap(v, years)
+                if gap:
+                    msg = f"'{sp.text} {sp.next_word}' não consta nos fatos; é {gap[0]:g} − {gap[1]:g}: confira a conta"
+                    issues.append(Issue("numero-derivado", msg, severity="warning", where=where))
+                else:
+                    msg = f"'{sp.text} {sp.next_word}' ({v:g}) não é duração dos fatos nem diferença entre dois anos"
+                    issues.append(Issue("numero", msg, where=where))
+                continue
             if v in known or (v < 100 and (1900 + v in known or 2000 + v in known)):
                 continue
-            if v <= small_count_max and sp.next_word not in DURATIONS:
-                continue  # contagem de narrativa ("quatro famílias", "duas versões")
-            near = next((k for k in sorted(known) if k >= 1000 and abs(v - k) <= 0.01 * k), None)
-            pair = _derivation(v, pool)
+            if v <= small_count_max:
+                continue
+            near = next(
+                (k for k in sorted(known) if k >= 10_000 and abs(v - k) <= 0.01 * k and _sig(v) < _sig(k)),
+                None,
+            )
             if near is not None:
                 msg = f"'{sp.text}' ({v:g}) é arredondamento de {near:g} nos fatos"
                 issues.append(Issue("numero-arredondado", msg, severity="warning", where=where))
-            elif pair:
-                msg = (
-                    f"'{sp.text}' ({v:g}) não consta nos fatos; é {pair[0]:g} − {pair[1]:g}: confira a conta"
-                )
-                issues.append(Issue("numero-derivado", msg, severity="warning", where=where))
             else:
-                msg = f"'{sp.text}' ({v:g}) não consta nos fatos nem é diferença entre dois deles"
-                issues.append(Issue("numero", msg, where=where))
+                issues.append(Issue("numero", f"'{sp.text}' ({v:g}) não consta nos fatos", where=where))
     return issues

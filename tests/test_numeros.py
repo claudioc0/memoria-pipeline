@@ -60,6 +60,11 @@ def test_derived_number_is_a_warning_with_the_derivation():
 
 def test_wrong_arithmetic_and_invented_numbers_are_errors():
     assert codes(check_numbers([para("Cinco anos depois, chegou a Dutra.")], FACTS)) == [("numero", "error")]
+    assert codes(check_numbers([para("Setenta e seis ônibus novos.")], FACTS)) == [("numero", "error")]
+    # 5 consta nos fatos, mas como contagem de veículos, não como duração
+    assert codes(check_numbers([para("Cinco anos depois.")], FACTS + " Eram 5 jardineiras.")) == [
+        ("numero", "error")
+    ]
     assert codes(check_numbers([para("Eram setecentos ônibus.")], FACTS)) == [("numero", "error")]
 
 
@@ -75,3 +80,12 @@ def test_rounding_is_a_warning_and_year_pairs_win_over_noise():
     )
     assert codes(got) == [("numero-arredondado", "warning"), ("numero-derivado", "warning")]
     assert "2011 − 1977" in got[1].message
+    assert codes(check_numbers([para("Em mil novecentos e noventa e seis.")], facts)) == [
+        ("numero", "error")
+    ]  # ano não arredonda
+
+
+def test_duration_from_facts_is_accepted():
+    assert (
+        check_numbers([para("A frota tinha dezesseis anos de idade média.")], "idade média de 16 anos") == []
+    )
