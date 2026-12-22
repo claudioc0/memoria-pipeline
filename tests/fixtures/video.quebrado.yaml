@@ -1,0 +1,13 @@
+tema: Exemplo quebrado
+slug: exemplo-quebrado
+titulo: "Como o exemplo SUMIU?"
+nota: 05/01: texto solto com dois-pontos: isso quebra o YAML
+status:
+  pesquisa: feito  # dossiê e fatos prontos
+  roteiro: aprovado
+  narracao: gerada  # 7 pedidos: cota do dia usada
+  imagens: feito  # 20 ilustrações + 13 figurinhas
+  musica: feito
+  montagem: em andamento  # cap 1 aprovado; cap 2 aprovado; cap 3 montado: aguarda parecer
+  render: pendente
+  final: pendente

@@ -1,0 +1,67 @@
+# O que do pipeline original entra neste repositório, e como.
+# decisão: include = copiar quase como está (depois de revisão) | adapt = reescrever atrás de interface
+#          private = fica fora do repositório público | rewrite = reescrever do zero como estágio com agente
+# Revisão de 22/12/2026: nenhum arquivo de tools/ tem chave, e-mail ou caminho pessoal embutido
+# (varredura por padrões); os dados e as credenciais ficam em .env / acervo / pastas de vídeo, nunca em tools/.
+
+tools:
+  # --- áudio e narração (determinístico)
+  limpar_estouros.py:      { decision: include, stage: narracao_qa, why: "remove o pulso que o TTS deixa no fim da geração" }
+  enxugar_narracao.py:     { decision: include, stage: narracao_qa, why: "corte de silêncio com pausas de tensão preservadas" }
+  revisar_cortes.py:       { decision: include, stage: narracao_qa, why: "Whisper confere o fim de cada trecho; gera finais.wav para o humano ouvir" }
+  entonacao.py:            { decision: include, stage: narracao_qa, why: "mede F0 da última palavra (Praat)" }
+  nivelar_trilha.py:       { decision: include, stage: trilha }
+  estender_trilha.py:      { decision: include, stage: trilha }
+  pico_trilha.py:          { decision: include, stage: trilha }
+  tts.py:                  { decision: adapt, stage: narracao, why: "vira interface TTSProvider (Gemini, Google Cloud)" }
+  narracao.py:             { decision: adapt, stage: narracao, why: "orquestração do TTS em lotes com cache; separar provedor de lógica" }
+  legenda_roteiro.py:      { decision: include, stage: final, why: "legenda com o texto do roteiro e os tempos do Whisper" }
+
+  # --- montagem e render
+  novo_capitulo.py:        { decision: adapt, stage: montagem, why: "cria a composição; passa a ser chamado pelo compilador de cenas" }
+  cenas_arquivo.py:        { decision: rewrite, stage: cenas, why: "kit de cenas escrito à mão por capítulo → spec declarativa (JSON) + compilador" }
+  retimar_capitulo.py:     { decision: include, stage: montagem }
+  retimar_gerar_cenas.py:  { decision: include, stage: montagem }
+  storyboard.py:           { decision: adapt, stage: capitulo_gate, why: "página de aprovação por cena vira a interface do portão" }
+  revisar_render.py:       { decision: include, stage: final, why: "folha de contato, loudness, intervalos sem novidade" }
+  finalizar.py:            { decision: include, stage: final }
+  carve.mjs:               { decision: include, stage: montagem }
+  finalizar_gontijo_tudo.ps1: { decision: private, why: "script avulso de um vídeo, tem caminhos locais" }
+
+  # --- imagens
+  figurinha_png.py:        { decision: include, stage: imagens }
+  figurinha_limpar.py:     { decision: include, stage: imagens }
+  fotos_commons.py:        { decision: include, stage: imagens, why: "Wikimedia Commons com licença e crédito" }
+  stock.py:                { decision: include, stage: imagens, why: "Pexels/Pixabay; chaves vêm do ambiente" }
+  sfx_freesound.py:        { decision: include, stage: trilha }
+  imagens_gemini.py:       { decision: private, why: "automação do app do Gemini pelo navegador (termos de uso); substituída por provider de API" }
+  gemini_robo.py:          { decision: private, why: "idem" }
+  flow_agente/:            { decision: private, why: "agente do Flow via navegador (CDP)" }
+
+  # --- trilha
+  trilha_auto.py:          { decision: adapt, stage: trilha, why: "seleção por clima/duração/uso; o acervo (faixas) fica fora" }
+  acervo_musica.py:        { decision: adapt, stage: trilha, why: "cataloga faixas; as faixas e as fichas ficam fora (direitos)" }
+
+  # --- pauta e mercado (inteligência do canal)
+  pautas.py:               { decision: rewrite, stage: pauta, why: "vira ferramenta do agente de pauta" }
+  nicho_scout.py:          { decision: rewrite, stage: pauta }
+  titulos_scout.py:        { decision: rewrite, stage: pauta }
+  shorts_scout.py:         { decision: rewrite, stage: short }
+  sinais_demanda.py:       { decision: rewrite, stage: pauta }
+  canais_referencia.py:    { decision: private, why: "lista de canais concorrentes do usuário" }
+  analytics_canal.py:      { decision: private, why: "OAuth do canal; dados de desempenho" }
+
+  novo_video.py:           { decision: adapt, stage: dossie, why: "cria pasta e prompt de pesquisa" }
+  env.py:                  { decision: adapt, why: "carregamento de .env; trocar por pydantic-settings" }
+
+nao_vai_para_o_repositorio:
+  - ".env, .secrets/, .cache/ (chaves, tokens, perfis de navegador)"
+  - "acervo/ (faixas de música de terceiros e fichas com direitos)"
+  - "videos/*/imagens, final, capitulos (mídia gerada e fotos de terceiros)"
+  - "qualquer dado de clientes ou de prospecção de outros projetos"
+  - "canal/marca (identidade do canal), analytics, planilhas de acompanhamento"
+  - "memória pessoal e contexto do usuário"
+
+vai_como_exemplo:
+  - "regras editoriais genéricas (versão limpa de canal/biblia.md e PLAYBOOK.md), com o que é pessoal removido"
+  - "um vídeo de exemplo com tema e mídia de domínio público (Fase 6)"

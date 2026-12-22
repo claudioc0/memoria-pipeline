@@ -1,0 +1,23 @@
+# segredos e ambientes
+.env
+.env.*
+!.env.example
+.secrets/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# dados de execução (ficam fora do repositório)
+runs/
+.cache/
+*.log
+
+# mídia pesada e material de terceiros
+*.mp4
+*.mov
+*.wav
+*.mp3
+*.psd
+node_modules/
