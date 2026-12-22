@@ -265,3 +265,53 @@ def test_only_termos_lines_are_machine_checked():
     md = "## Proibido\n- Dizer que a lenda é fato.\n- termos: extinta, extinto\ntermos: falida\n"
     assert parse_forbidden(md) == ("extinta", "extinto", "falida")
     assert parse_forbidden("- só prosa\n") == ()
+
+
+FATOS_N = (
+    FATOS
+    + """
+## Não confirmado
+- [N01] A empresa teria mudado de nome por causa da lama nas estradas. «crianças sujavam os ônibus de barro» (fonte: tradição oral)
+"""
+)
+
+
+def test_title_must_be_a_question_with_known_numbers_and_limits():
+    from memoria_pipeline.validators import validate_titulo
+
+    assert codes(validate_titulo("Por que a empresa repintou a frota em 1977?", FATOS_N)) == set()
+    assert "titulo" in codes(validate_titulo("A empresa repintou a frota.", FATOS_N))
+    assert "titulo" in codes(validate_titulo("Por que a empresa repintou a frota em 1999?", FATOS_N))
+    assert "titulo" in codes(validate_titulo("", FATOS_N))
+    long_title = "Por que a empresa repintou a frota inteira de vermelho e manteve o nome antigo da marca?"
+    assert any(i.severity == "error" for i in validate_titulo(long_title, FATOS_N))
+
+
+def test_title_cannot_state_what_is_unconfirmed():
+    from memoria_pipeline.validators import validate_titulo
+
+    got = validate_titulo("Por que a empresa nunca mudou de nome?", FATOS_N)
+    assert "titulo-nao-confirmado" in codes(got)
+    assert "titulo-nao-confirmado" in codes(validate_titulo("A lama mudou o nome da empresa?", FATOS_N))
+    assert "titulo-nao-confirmado" not in codes(
+        validate_titulo("Por que a empresa repintou a frota?", FATOS_N)
+    )
+
+
+def test_unconfirmed_citation_needs_hedge_in_text():
+    ok = GOOD + "\nSegundo a tradição, o nome teria vindo da lama das estradas de terra. <!-- N01 -->\n"
+    bad = GOOD + "\nO nome veio da lama das estradas de terra e da chuva forte. <!-- N01 -->\n"
+    assert "nao-confirmado" not in codes(validate_roteiro(ok, FATOS_N, RULES))
+    assert "nao-confirmado" in codes(validate_roteiro(bad, FATOS_N, RULES))
+    assert "fatos" in codes(validate_roteiro(ok.replace("N01 -->", "N09 -->"), FATOS_N, RULES))
+
+
+def test_agent_retries_when_title_is_unconfirmed(tmp_path):
+    (tmp_path / "pesquisa").mkdir()
+    (tmp_path / "pesquisa" / "fatos.md").write_text(FATOS_N, encoding="utf-8")
+    c = StageContext(BY_ID["roteiro"], None, "demo", tmp_path, [])
+    bad = reply(GOOD).replace("Como a empresa virou vermelha?", "Por que a empresa nunca mudou de nome?")
+    provider = FakeProvider([bad, reply(GOOD)])
+    RoteiroAgent(provider, RULES)(c)
+    assert len(provider.requests) == 2 and "titulo-nao-confirmado" in provider.requests[1].user
+    assert (tmp_path / "titulo.txt").read_text(encoding="utf-8").strip().endswith("vermelha?")

@@ -23,6 +23,7 @@ from ..validators import (
     split_body,
     strip_citations,
     validate_roteiro,
+    validate_titulo,
 )
 from .base import generate_validated, read_text_tolerant
 
@@ -42,7 +43,7 @@ def system_prompt() -> str:
     )
 
 
-def parse_reply(text: str) -> tuple[str, str]:
+def parse_reply(text: str) -> tuple[str, str]:  # (título, roteiro)
     """Extrai (título, roteiro) da resposta; lança ValueError se o formato não foi seguido."""
     body = BODY.search(text)
     if not body:
@@ -99,7 +100,7 @@ class RoteiroAgent:
             self._user_prompt(fatos, ctx.feedback, None, []),
             retry,
             parse_reply,
-            lambda r: validate_roteiro(r[1], fatos, rules),
+            lambda r: validate_titulo(r[0], fatos, rules) + validate_roteiro(r[1], fatos, rules),
             lambda r: r[1],
             self.max_attempts,
         )

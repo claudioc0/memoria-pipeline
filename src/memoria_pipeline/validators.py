@@ -11,9 +11,14 @@ import re
 from dataclasses import dataclass, field
 
 PAUSE = re.compile(r"\[pausa(?:\s+[\d.,]+)?\]")
-CITATION = re.compile(r"<!--\s*(F\d+(?:\s*,\s*F\d+)*)\s*-->")
+CITATION = re.compile(r"<!--\s*([FN]\d+(?:\s*,\s*[FN]\d+)*)\s*-->")
 FACT_LINE = re.compile(r"^\s*[-*]\s*\[(F\d+)\]\s*(.+)$", re.MULTILINE)
 HEADING = re.compile(r"^##\s+Cap[ií]tulo\s+(\d+)\b.*$", re.MULTILINE | re.IGNORECASE)
+HEDGE = re.compile(
+    r"\b(teria|teriam|tradi[cç][aã]o|lenda|n[aã]o (?:\w+ )?(?:confirmad|comprovad)|segundo|dizem|vers[aã]o|"
+    r"sem prova|sem documento|h[aá] quem|conta-se|diz-se|supostamente)",
+    re.IGNORECASE,
+)
 SENTENCE_END = (".", "?", "!", "…", ":")
 CLOSERS = '"”»)'
 
@@ -36,6 +41,7 @@ class RoteiroRules:
     max_words: int = 3600
     first_minute_words: int = 160
     check_numbers: bool = True
+    max_title_chars: int = 64
     min_cited_words: int = 12  # parágrafos com mais palavras que isto precisam citar fato
     reveal_terms: tuple[str, ...] = ()
     forbidden_terms: tuple[str, ...] = ()
@@ -163,12 +169,18 @@ def validate_roteiro(roteiro: str, fatos_md: str, rules: RoteiroRules | None = N
             issues.append(Issue("proibido", f"termo proibido para este vídeo: '{term}'"))
 
     # Só fatos de fatos.md: cada citação existe, e parágrafo substancial sem citação não é aceito.
+    unconfirmed = parse_unconfirmed(fatos_md)
     for p in paras:
         for fid in p.cited:
-            if fid not in facts:
-                issues.append(
-                    Issue("fatos", f"cita {fid}, que não existe em fatos.md", where=f"cap {p.chapter}")
-                )
+            where = f"cap {p.chapter}"
+            if fid.startswith("N"):
+                if fid not in unconfirmed:
+                    issues.append(Issue("fatos", f"cita {fid}, que não existe em fatos.md", where=where))
+                elif not HEDGE.search(p.text):
+                    msg = f"{fid} é não confirmado: o parágrafo precisa dizer isso ('teria', 'segundo a tradição'…)"
+                    issues.append(Issue("nao-confirmado", msg, where=where))
+            elif fid not in facts:
+                issues.append(Issue("fatos", f"cita {fid}, que não existe em fatos.md", where=where))
         if p.words >= rules.min_cited_words and not p.cited:
             issues.append(
                 Issue("fatos", f"parágrafo sem citação de fato: '{p.text[:50]}…'", where=f"cap {p.chapter}")
@@ -305,4 +317,94 @@ def validate_fatos(fatos_md: str, dossie: str, rules: FatosRules | None = None) 
         issues.append(Issue("tese", "tese vazia"))
     elif len(thesis) > rules.max_thesis_chars or len(re.findall(r"[.!?](?:\s|$)", thesis)) > 2:
         issues.append(Issue("tese", f"a tese deve ter 1–2 frases e até {rules.max_thesis_chars} caracteres"))
+    return issues
+
+
+# --- título -------------------------------------------------------------------------------------------------
+
+UNCONFIRMED_LINE = re.compile(r"^\s*[-*]\s*\[(N\d+)\]\s*(.+)$", re.MULTILINE)
+ABSOLUTES = {
+    "nunca", "sempre", "jamais", "unico", "unica", "primeiro", "primeira", "maior", "melhor",
+    "todos", "todas", "ninguem", "tudo", "nada",
+}  # fmt: skip
+STOPWORDS = {
+    "a", "o", "as", "os", "um", "uma", "de", "da", "do", "das", "dos", "em", "no", "na", "nos", "nas", "por",
+    "para", "com", "sem", "que", "como", "e", "ou", "se", "foi", "era", "ser", "teve", "tem", "ter", "sua",
+    "seu", "suas", "seus", "esse", "essa", "isso", "mais", "mas", "ao", "aos", "pelo", "pela", "entre",
+    "quando", "onde", "porque", "qual", "quem", "cada", "ate", "ja", "so", "nao", "sim", "ele", "ela",
+}  # fmt: skip
+
+
+def parse_unconfirmed(fatos_md: str) -> dict[str, str]:
+    return {fid: text.strip() for fid, text in UNCONFIRMED_LINE.findall(fatos_md)}
+
+
+def _plain(word: str) -> str:
+    import unicodedata
+
+    return "".join(c for c in unicodedata.normalize("NFD", word.lower()) if unicodedata.category(c) != "Mn")
+
+
+def _stems(text: str) -> set[str]:
+    words = re.findall(r"[^\W\d_]+", _plain(text))
+    return {w[:5] for w in words if len(w) >= 4 and w not in STOPWORDS}
+
+
+def validate_titulo(title: str, fatos_md: str, rules: RoteiroRules | None = None) -> list[Issue]:
+    rules = rules or RoteiroRules()
+    title = title.strip()
+    if not title:
+        return [Issue("titulo", "o agente não devolveu <titulo>")]
+    issues: list[Issue] = []
+    if not title.endswith("?"):
+        issues.append(Issue("titulo", "o título deve ser uma pergunta (terminar em '?')"))
+    if len(title) > rules.max_title_chars + 16:
+        issues.append(Issue("titulo", f"{len(title)} caracteres; máximo {rules.max_title_chars + 16}"))
+    elif len(title) > rules.max_title_chars:
+        issues.append(
+            Issue("titulo", f"{len(title)} caracteres; o molde pede ~{rules.max_title_chars}", "warning")
+        )
+    for term in rules.forbidden_terms:
+        if re.search(rf"\b{re.escape(term)}\b", title, re.IGNORECASE):
+            issues.append(Issue("proibido", f"termo proibido no título: '{term}'"))
+
+    # Números do título precisam constar nos fatos confirmados.
+    from .numeros import fact_values, spoken_numbers
+
+    known = fact_values("\n".join(parse_facts(fatos_md).values()))
+    typed = {float(re.sub(r"\D", "", t)) for t in re.findall(r"\d[\d.]*\d|\d", title)}
+    for value in typed | {s.value for s in spoken_numbers(title)}:
+        if value not in known and value > 10:
+            issues.append(Issue("titulo", f"o número {value:g} do título não consta nos fatos confirmados"))
+
+    # O título não pode afirmar o que os fatos marcam como não confirmado.
+    unconfirmed = parse_unconfirmed(fatos_md)
+    if unconfirmed:
+        every = list(parse_facts(fatos_md).values()) + list(unconfirmed.values())
+        freq: dict[str, int] = {}
+        for fact in every:
+            for stem in _stems(fact):
+                freq[stem] = freq.get(stem, 0) + 1
+        heading = re.search(r"^#\s+(.+)$", fatos_md, re.MULTILINE)
+        # Palavras do tema: as do título do fatos.md ("# Fatos — Tema") e, com amostra, as presentes em muitos fatos.
+        topic = _stems(heading.group(1)) if heading else set()
+        if len(every) >= 8:
+            topic |= {s for s, n in freq.items() if n > 0.25 * len(every)}
+        words = set(re.findall(r"[^\W\d_]+", _plain(title)))
+        content = _stems(title) - topic
+        absolute = sorted(words & ABSOLUTES)
+        for fid, text in unconfirmed.items():
+            shared = content & _stems(text)
+            if len(shared) >= 2 or (absolute and shared):
+                how = (
+                    f"com o termo absoluto '{absolute[0]}'"
+                    if absolute and len(shared) < 2
+                    else "repetindo seus termos"
+                )
+                issues.append(
+                    Issue(
+                        "titulo-nao-confirmado",
+                        f"o título trata como fato algo marcado em {fid} ({how}): «{text[:70]}…»",
+                    )
+                )
     return issues

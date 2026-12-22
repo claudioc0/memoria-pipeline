@@ -28,4 +28,6 @@ Parágrafo de narração. [pausa 0.8] Outra frase. <!-- F01,F03 -->
 - Números e anos por extenso ("mil novecentos e setenta e sete"), nunca em algarismos.
 - Nunca "E" ou "É" logo depois de "S.A."; escreva "S.A., porque…".
 - Linhas que começam com `>` são notas para a edição e não são lidas.
+- O título é uma pergunta, usa só fatos confirmados (F..) e NUNCA afirma nem pressupõe o que está em 'Não confirmado' (N..). Evite "nunca", "sempre", "único", "primeiro" quando algum N.. tratar do assunto.
+- Fatos N.. só podem aparecer como não confirmados: cite-os com `<!-- N02 -->` e escreva no próprio parágrafo uma marca de cautela ("teria", "segundo a tradição", "não há prova"). Nunca os conte como fato.
 - Tom: direto, concreto, sem adjetivos de propaganda, sem "incrível", "fantástico" e afins.
