@@ -30,7 +30,9 @@ def _registry(args: argparse.Namespace) -> Registry:
         from .agents import agent_registry
         from .llm import provider_from_env
 
-        registry.update(agent_registry(provider_from_env(args.agents or None)))
+        registry.update(
+            agent_registry(provider_from_env(args.agents or None), getattr(args, "visual_review", False))
+        )
     return registry
 
 
@@ -145,6 +147,11 @@ def main(argv: list[str] | None = None) -> int:
                 default=None,
                 metavar="PROVEDOR",
                 help="liga os agentes de LLM (gemini, o padrão, ou anthropic); usa a API e pode gerar custo",
+            )
+            p.add_argument(
+                "--visual-review",
+                action="store_true",
+                help="liga o crítico visual na montagem (renderiza quadros; custa chamadas com imagem)",
             )
         if name in ("approve", "reject"):
             p.add_argument("--note", default="")

@@ -6,6 +6,7 @@ permite testar os agentes sem rede, sem chave e sem custo.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import time
@@ -13,6 +14,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol
 
 from .state import Cost
@@ -32,6 +34,7 @@ class LLMRequest:
     user: str
     max_tokens: int = 32000
     effort: str = "high"
+    images: tuple[Path, ...] = ()  # PNG/JPEG anexados à mensagem do usuário (crítico visual)
 
 
 @dataclass(frozen=True)
@@ -64,6 +67,23 @@ class LLMProvider(Protocol):
     def complete(self, request: LLMRequest) -> LLMResponse: ...
 
 
+def _media_type(path: Path) -> str:
+    return "image/jpeg" if path.suffix.lower() in (".jpg", ".jpeg") else "image/png"
+
+
+def _anthropic_content(request: LLMRequest):
+    if not request.images:
+        return request.user
+    blocks: list[dict] = []
+    for img in request.images:
+        data = base64.standard_b64encode(img.read_bytes()).decode()
+        blocks.append(
+            {"type": "image", "source": {"type": "base64", "media_type": _media_type(img), "data": data}}
+        )
+    blocks.append({"type": "text", "text": request.user})
+    return blocks
+
+
 class AnthropicProvider:
     """Provedor real. Lê a credencial do ambiente (ANTHROPIC_API_KEY ou `ant auth login`); nunca recebe chave no código."""
 
@@ -88,7 +108,7 @@ class AnthropicProvider:
             system=request.system,
             thinking={"type": "adaptive"},
             output_config={"effort": request.effort},
-            messages=[{"role": "user", "content": request.user}],
+            messages=[{"role": "user", "content": _anthropic_content(request)}],
         ) as stream:
             message = stream.get_final_message()
         if message.stop_reason == "refusal":
@@ -154,7 +174,7 @@ class GeminiProvider:
             raise LLMError("GEMINI_API_KEY não definida")
         body = {
             "systemInstruction": {"parts": [{"text": request.system}]},
-            "contents": [{"role": "user", "parts": [{"text": request.user}]}],
+            "contents": [{"role": "user", "parts": _gemini_parts(request)}],
             "generationConfig": {"maxOutputTokens": request.max_tokens},
         }
         headers = {"x-goog-api-key": key, "Content-Type": "application/json"}
@@ -190,6 +210,20 @@ class GeminiProvider:
             output_tokens=usage.get("candidatesTokenCount", 0) + usage.get("thoughtsTokenCount", 0),
             seconds=time.monotonic() - started,
         )
+
+
+def _gemini_parts(request: LLMRequest) -> list[dict]:
+    parts: list[dict] = [
+        {
+            "inlineData": {
+                "mimeType": _media_type(i),
+                "data": base64.standard_b64encode(i.read_bytes()).decode(),
+            }
+        }
+        for i in request.images
+    ]
+    parts.append({"text": request.user})
+    return parts
 
 
 def provider_from_env(name: str | None = None) -> LLMProvider:

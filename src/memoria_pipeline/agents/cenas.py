@@ -15,10 +15,12 @@ from pathlib import Path
 
 from ..adapters import StageContext, StageResult
 from ..compiler import HYPERFRAMES, compile_chapter
+from ..critic import VisualCritic
 from ..llm import LLMProvider
 from ..scenes import Asset, ChapterScenes, SceneRules, Timing, load_timing, parse_spec, validate_scenes
+from ..state import Cost
 from ..validators import Issue, blocking
-from .base import generate_validated, read_text_tolerant
+from .base import Generation, generate_validated, read_text_tolerant
 
 
 class ScenesValidationFailed(RuntimeError):
@@ -88,7 +90,7 @@ class CenasAgent:
         if draft:
             parts.append("## Rascunho anterior\n\n" + draft.strip())
             parts.append(
-                "## Problemas encontrados pelos validadores\n\n"
+                "## Problemas encontrados (validadores e revisão visual)\n\n"
                 + "\n".join(f"- {i.line()}" for i in issues)
                 + "\n\nCorrija todos e devolva o bloco <cenas> completo."
             )
@@ -96,7 +98,7 @@ class CenasAgent:
             parts.append(f'Descreva as cenas do capítulo "{item}".')
         return "\n\n".join(parts)
 
-    def __call__(self, ctx: StageContext) -> StageResult:
+    def _generate(self, ctx: StageContext, draft: str | None = None, issues: list[Issue] | None = None):
         item = ctx.item or ""
         tpath = _timing_path(ctx)
         if not tpath.exists():
@@ -110,19 +112,27 @@ class CenasAgent:
         def validate(spec: ChapterScenes) -> list[Issue]:
             return validate_scenes(spec, timing, fatos, assets, self.rules)[1]
 
-        def first(draft: str | None, issues: list[Issue]) -> str:
-            return self._prompt(item, narration, timing.duracao, fatos, assets, ctx.feedback, draft, issues)
+        def prompt(d: str | None, probs: list[Issue]) -> str:
+            return self._prompt(item, narration, timing.duracao, fatos, assets, ctx.feedback, d, probs)
 
-        gen = generate_validated(
+        return generate_validated(
             self.provider,
             system_prompt(),
-            first(None, []),
-            lambda draft, problems: first(draft, problems),
+            prompt(draft, issues or []),
+            prompt,
             parse_spec,
             validate,
             lambda spec: spec.model_dump_json(indent=1),
             self.max_attempts,
         )
+
+    def revise(self, ctx: StageContext, spec: ChapterScenes, notes: list[Issue]) -> Generation[ChapterScenes]:
+        """Corrige a spec atual a partir de notas (crítico visual); o resultado passa pelos mesmos validadores."""
+        return self._generate(ctx, spec.model_dump_json(indent=1), notes)
+
+    def __call__(self, ctx: StageContext) -> StageResult:
+        item = ctx.item or ""
+        gen = self._generate(ctx)
         out_dir = ctx.video_dir / "capitulos" / item
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / "cenas.validacao.json").write_text(
@@ -167,30 +177,95 @@ def hyperframes_check(project: Path) -> tuple[bool, str]:
     return proc.returncode == 0, (proc.stdout + proc.stderr)[-3000:]
 
 
-class MontagemAdapter:
-    """Compila `cenas.json` em `capitulos/NN/composicao/`; com `checker`, falha se o `hyperframes check` falhar."""
+class VisualReviewFailed(RuntimeError):
+    def __init__(self, issues: list[Issue], rounds: int):
+        self.issues, self.rounds = issues, rounds
+        super().__init__(
+            f"crítico visual reprovou após {rounds} rodada(s):\n" + "\n".join(i.line() for i in issues)
+        )
 
-    def __init__(self, checker: Checker | None = None):
-        self.checker = checker
+
+class MontagemAdapter:
+    """Compila `cenas.json` em `capitulos/NN/composicao/`.
+
+    Com `checker`, falha se o `hyperframes check` falhar. Com `critic` + `reviser`, renderiza quadros, pede
+    o parecer visual e devolve os erros ao agente de cenas, por até `max_rounds` correções.
+    """
+
+    def __init__(
+        self,
+        checker: Checker | None = None,
+        critic: VisualCritic | None = None,
+        reviser: CenasAgent | None = None,
+        max_rounds: int = 3,
+    ):
+        if critic is not None and reviser is None:
+            raise ValueError("o crítico visual precisa do agente de cenas para aplicar as correções")
+        self.checker, self.critic, self.reviser, self.max_rounds = checker, critic, reviser, max_rounds
+
+    def _compile(
+        self, ctx: StageContext, spec: ChapterScenes, chap: Path, fatos: str, assets, timing: Timing
+    ):
+        res = compile_chapter(
+            spec,
+            timing,
+            assets,
+            fatos,
+            chap / "composicao",
+            asset_root=ctx.video_dir / "imagens",
+            narration=chap / "audio" / "narracao.wav",
+        )
+        if self.checker is not None:
+            ok, log = self.checker(chap / "composicao")
+            if not ok:
+                raise RuntimeError(f"hyperframes check falhou:\n{log}")
+        return res
 
     def __call__(self, ctx: StageContext) -> StageResult:
         item = ctx.item or ""
         chap = ctx.video_dir / "capitulos" / item
         spec = ChapterScenes.model_validate_json((chap / "cenas.json").read_bytes().decode("utf-8-sig"))
         fatos_path = ctx.video_dir / "pesquisa" / "fatos.md"
-        res = compile_chapter(
-            spec,
-            load_timing(chap / "audio" / "timing.json"),
-            load_assets(ctx.video_dir),
-            read_text_tolerant(fatos_path) if fatos_path.exists() else "",
-            chap / "composicao",
-            asset_root=ctx.video_dir / "imagens",
-            narration=chap / "audio" / "narracao.wav",
-        )
-        note = f"{len(res.scenes)} cenas compiladas"
-        if self.checker is not None:
-            ok, log = self.checker(chap / "composicao")
-            if not ok:
-                raise RuntimeError(f"hyperframes check falhou:\n{log}")
-            note += "; check ok"
-        return StageResult(artifacts=[f"capitulos/{item}/composicao/{f}" for f in res.files], note=note)
+        fatos = read_text_tolerant(fatos_path) if fatos_path.exists() else ""
+        assets, timing = load_assets(ctx.video_dir), load_timing(chap / "audio" / "timing.json")
+        res = self._compile(ctx, spec, chap, fatos, assets, timing)
+        note = f"{len(res.scenes)} cenas compiladas" + ("; check ok" if self.checker else "")
+        cost, rounds = Cost(), []
+        if self.critic is not None and self.reviser is not None:
+            for rnd in range(self.max_rounds + 1):
+                scenes = validate_scenes(spec, timing, fatos, assets, self.reviser.rules)[0]
+                review = self.critic.review(
+                    chap / "composicao",
+                    spec,
+                    scenes,
+                    chap / "critica" / f"rodada-{rnd}",
+                    ", ".join(f"{a.id} ({a.kind})" for a in assets.values()),
+                )
+                cost.add(review.cost)
+                rounds.append(
+                    {
+                        "rodada": rnd,
+                        "aprovado": review.approved,
+                        "erros": [i.line() for i in review.issues],
+                        "avisos": [i.line() for i in review.notes],
+                    }
+                )
+                if review.approved or rnd == self.max_rounds:
+                    break
+                gen = self.reviser.revise(ctx, spec, review.issues)
+                cost.add(gen.cost)
+                if not gen.ok or gen.value is None:
+                    break  # a correção não passou nos validadores: mantém a spec anterior e reporta
+                spec = gen.value
+                (chap / "cenas.json").write_text(spec.model_dump_json(indent=1), encoding="utf-8")
+                res = self._compile(ctx, spec, chap, fatos, assets, timing)
+            (chap / "critica.json").write_text(
+                json.dumps({"rodadas": rounds}, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+            if not rounds[-1]["aprovado"]:
+                raise VisualReviewFailed([Issue("visual", m) for m in rounds[-1]["erros"]], len(rounds) - 1)
+            note += f"; crítico visual aprovou após {len(rounds) - 1} correção(ões)"
+        arts = [f"capitulos/{item}/composicao/{f}" for f in res.files]
+        if rounds:
+            arts.append(f"capitulos/{item}/critica.json")
+        return StageResult(artifacts=arts, cost=cost, note=note)

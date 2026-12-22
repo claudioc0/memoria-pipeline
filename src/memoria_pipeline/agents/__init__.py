@@ -3,19 +3,35 @@
 from __future__ import annotations
 
 from ..adapters import Registry
+from ..critic import VisualCritic
 from ..llm import LLMProvider
-from .cenas import CenasAgent, MontagemAdapter, ScenesValidationFailed
+from .cenas import (
+    CenasAgent,
+    MontagemAdapter,
+    ScenesValidationFailed,
+    VisualReviewFailed,
+    hyperframes_check,
+)
 from .fatos import FatosAgent, FatosValidationFailed
 from .roteiro import RoteiroAgent, ValidationFailed
 
 
-def agent_registry(provider: LLMProvider) -> Registry:
-    """Adaptadores dos estágios de agente já implementados."""
+def agent_registry(provider: LLMProvider, visual_review: bool = False) -> Registry:
+    """Adaptadores dos estágios de agente já implementados.
+
+    `visual_review=True` liga o crítico visual na montagem (renderiza quadros e custa chamadas com imagem).
+    """
+    cenas = CenasAgent(provider)
+    montagem = (
+        MontagemAdapter(hyperframes_check, VisualCritic(provider), cenas)
+        if visual_review
+        else MontagemAdapter()
+    )
     return {
         "fatos": FatosAgent(provider),
         "roteiro": RoteiroAgent(provider),
-        "cenas": CenasAgent(provider),
-        "montagem": MontagemAdapter(),
+        "cenas": cenas,
+        "montagem": montagem,
     }
 
 
@@ -27,5 +43,6 @@ __all__ = [
     "RoteiroAgent",
     "ScenesValidationFailed",
     "ValidationFailed",
+    "VisualReviewFailed",
     "agent_registry",
 ]
