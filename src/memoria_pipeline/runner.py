@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +24,20 @@ class Outcome:
     failed: str | None = None
 
 
+SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+
+
+def run_dir_for(runs_dir: Path | str, slug: str) -> Path:
+    """Pasta da execução. O slug vira nome de pasta e de checkpoint: só letras, dígitos, `_` e `-`."""
+    if not SLUG.fullmatch(slug):
+        raise ValueError(f"slug inválido {slug!r}: use letras, dígitos, '_' e '-' (até 64 caracteres)")
+    base = Path(runs_dir).resolve()
+    run_dir = (base / slug).resolve()
+    if run_dir.parent != base:
+        raise ValueError(f"slug {slug!r} sai da pasta de execuções")
+    return run_dir
+
+
 class Runner:
     def __init__(self, run_dir: Path, registry: Registry):
         self.run_dir = run_dir
@@ -37,7 +52,7 @@ class Runner:
     # --- criação -----------------------------------------------------------------
     @staticmethod
     def init(runs_dir: Path, slug: str, tema: str, chapters: list[str], **extra: Any) -> Path:
-        run_dir = runs_dir / slug
+        run_dir = run_dir_for(runs_dir, slug)
         if (run_dir / "state.yaml").exists():
             raise FileExistsError(f"execução já existe: {run_dir}")
         run_dir.mkdir(parents=True)

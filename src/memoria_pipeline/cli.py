@@ -15,7 +15,7 @@ from pathlib import Path
 from .adapters import Registry, legacy_registry, stub_registry
 from .events import EventLog
 from .legacy import import_video_yaml
-from .runner import Outcome, Runner
+from .runner import Outcome, Runner, run_dir_for
 from .state import VideoState
 
 
@@ -58,7 +58,7 @@ def _show(out: Outcome) -> int:
 
 
 def _runner(args: argparse.Namespace) -> Runner:
-    return Runner(Path(args.runs_dir) / args.slug, _registry(args))
+    return Runner(run_dir_for(args.runs_dir, args.slug), _registry(args))
 
 
 def cmd_init(args: argparse.Namespace) -> int:
@@ -71,14 +71,14 @@ def cmd_init(args: argparse.Namespace) -> int:
 def cmd_import(args: argparse.Namespace) -> int:
     st = import_video_yaml(Path(args.video_yaml))
     st.chapters = [f"{i:02d}" for i in range(1, args.chapters + 1)]
-    run_dir = Path(args.runs_dir) / st.slug
+    run_dir = run_dir_for(args.runs_dir, st.slug)
     st.save(run_dir / "state.yaml")
     print(f"importado: {st.slug} → {run_dir / 'state.yaml'}")
     return 0
 
 
 def cmd_status(args: argparse.Namespace) -> int:
-    st = VideoState.load(Path(args.runs_dir) / args.slug / "state.yaml")
+    st = VideoState.load(run_dir_for(args.runs_dir, args.slug) / "state.yaml")
     print(f"{st.slug} — {st.tema}")
     for s in st.order:
         rec = st.stages[s]
@@ -107,7 +107,7 @@ def cmd_decide(args: argparse.Namespace, approve: bool) -> int:
 
 
 def cmd_events(args: argparse.Namespace) -> int:
-    for e in EventLog(Path(args.runs_dir) / args.slug / "events.jsonl").read():
+    for e in EventLog(run_dir_for(args.runs_dir, args.slug) / "events.jsonl").read():
         rest = {k: v for k, v in e.items() if k not in ("at", "event")}
         print(e["at"], e["event"], rest)
     return 0
@@ -121,7 +121,7 @@ def cmd_report(args: argparse.Namespace) -> int:
     if not slugs:
         print(f"nenhuma execução em {runs}")
         return 1
-    print(report_markdown([video_metrics(runs / s) for s in slugs]))
+    print(report_markdown([video_metrics(run_dir_for(runs, s)) for s in slugs]))
     return 0
 
 

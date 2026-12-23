@@ -124,6 +124,8 @@ python -m venv .venv
 .venv/Scripts/python -m pytest && .venv/Scripts/python -m ruff check .
 ```
 
+Com [uv](https://docs.astral.sh/uv/): `uv sync --locked --extra dev` instala as versões travadas em `uv.lock` (o CI faz o mesmo).
+
 O render e o `hyperframes check` precisam de Node.js (`npx`); os testes não precisam.
 
 ## Fronteira de publicação

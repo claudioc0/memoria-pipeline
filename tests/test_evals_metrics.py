@@ -86,3 +86,14 @@ def test_cli_report_and_eval(tmp_path, capsys):
     assert main(["--runs-dir", str(tmp_path / "nada"), "report"]) == 1
     assert main(["eval"]) == 0
     assert "falhas detectadas" in capsys.readouterr().out
+
+
+def test_slug_cannot_escape_runs_dir(tmp_path):
+    import pytest
+
+    from memoria_pipeline.runner import run_dir_for
+
+    assert run_dir_for(tmp_path, "meu-video_01").parent == tmp_path.resolve()
+    for bad in ("../fora", "a/b", "..", "", "a b", "x" * 65, "c:evil"):
+        with pytest.raises(ValueError):
+            run_dir_for(tmp_path, bad)

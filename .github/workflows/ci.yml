@@ -4,17 +4,21 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.11"
-      - run: pip install -e ".[dev]"
-      - run: ruff check .
-      - run: ruff format --check .
-      - run: pytest -q
+      # Versões travadas em uv.lock: a instalação falha se o lock estiver desatualizado.
+      - run: uv sync --locked --extra dev
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pytest -q
       # Regressão dos validadores: falha se alguma falha injetada deixar de ser detectada. Offline, sem chave.
-      - run: memoria-pipeline eval
+      - run: uv run memoria-pipeline eval

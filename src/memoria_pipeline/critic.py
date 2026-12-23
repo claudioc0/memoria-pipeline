@@ -127,7 +127,7 @@ class Review:
 def parse_critique(text: str) -> tuple[bool, list[dict]]:
     m = re.search(r"<critica>(.*?)</critica>", text, re.DOTALL)
     raw = (m.group(1) if m else text).strip()
-    raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw)
+    raw = re.sub(r"(?:^```(?:json)?\s*)|(?:\s*```$)", "", raw)
     try:
         data = json.loads(raw)
         problems = data.get("problemas", [])

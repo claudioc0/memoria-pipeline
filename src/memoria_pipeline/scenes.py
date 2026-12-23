@@ -143,7 +143,7 @@ def parse_spec(text: str) -> ChapterScenes:
     """Extrai o JSON da resposta (aceita cercas ```json) e valida o schema."""
     m = re.search(r"<cenas>(.*?)</cenas>", text, re.DOTALL)
     raw = (m.group(1) if m else text).strip()
-    raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw)
+    raw = re.sub(r"(?:^```(?:json)?\s*)|(?:\s*```$)", "", raw)
     try:
         return ChapterScenes.model_validate_json(raw)
     except ValidationError as exc:
