@@ -1,62 +1,135 @@
 # memoria-pipeline
 
-Pipeline de produção de vídeo com **agentes de IA, etapas determinísticas e portões de aprovação humana**, orquestrado com
-[LangGraph](https://github.com/langchain-ai/langgraph).
+Pipeline de produção de vídeo com **agentes de IA, etapas determinísticas e portões de aprovação humana**, orquestrado
+com [LangGraph](https://github.com/langchain-ai/langgraph).
 
 Nasceu da produção real de um canal de documentários curtos (31 vídeos feitos à mão, com um assistente de código
-orquestrando scripts soltos). O projeto transforma esse fluxo em um sistema com estado, retomada, validação e métricas.
+orquestrando scripts soltos). O projeto transforma esse fluxo em um sistema com estado, retomada, validação, métricas
+e custo por execução. É um **assistente editorial com humano no circuito**: não publica nada sozinho.
 
-> **Status: Fase 2 de 6 (núcleo executável).** Estágios com agente de IA chegam na Fase 3. Veja o [plano](docs/plano.md).
+## Ideia central
 
-## Princípios
+Um modelo de linguagem erra de formas previsíveis: inventa citação, troca um ano, afirma lenda como fato, escreve
+frase demais na tela. Aqui o modelo nunca é a única barreira. Cada estágio de agente é uma **geração seguida de
+validadores em código**; os problemas voltam ao modelo como texto e ele tenta de novo (até 3 vezes) antes de chamar o
+humano.
 
-- **Humano no circuito.** Cada entrega relevante termina em um portão: aprovar, ou rejeitar com uma nota que volta
-  para o agente na próxima tentativa. Não há publicação automática.
-- **LLM só onde decide ou escreve.** Corte de áudio, render, normalização de volume e checagens são código. Saída de
-  agente passa por schema e validadores determinísticos antes de chegar ao humano.
-- **Estado explícito e retomável.** Cada estágio tem status, tentativas, artefatos, custo e tempo. Refazer um estágio
-  invalida os seguintes.
-- **Provedores atrás de interface.** TTS, imagem e pesquisa são trocáveis. Automação de navegador sobre serviços de
-  terceiros fica fora do repositório.
-- **Medido, não declarado.** A Fase 5 mede taxa de aprovação na primeira passada, edições por portão, custo e tempo por
-  vídeo.
+```mermaid
+flowchart LR
+  D[dossiê] --> F[fatos]
+  F -->|"trecho literal do dossiê<br/>conferido por código"| G1{{portão}}
+  G1 --> R[roteiro + título]
+  R -->|"números, citações, pausas,<br/>grafias do TTS, lendas com ressalva"| G2{{portão}}
+  G2 --> N[narração] --> C[cenas: spec JSON]
+  C -->|"âncoras na fala, números<br/>nos fatos, créditos, schema"| M[compilador determinístico]
+  M --> H[projeto HyperFrames]
+  H --> K[crítico visual]
+  K -->|"erros voltam ao agente<br/>(até 3 rodadas)"| C
+  K --> G3{{portão do capítulo}} --> V[render e final]
+```
 
-## Uso (demonstração sem custo)
+| Estágio de agente | Entrada → saída | O que o código confere antes do humano |
+|---|---|---|
+| **fatos** | dossiê → `fatos.md` | cada fato traz um **trecho literal** do dossiê (existe, normalizado); todo número da afirmação está no trecho; lendas ficam em `N..` e não podem virar fato |
+| **roteiro** | fatos → roteiro + título | contagem de palavras, `[pausa]` por capítulo e só depois de frase inteira, grafias do TTS, citação `<!-- F01 -->` por parágrafo, números falados contra os fatos (inclusive durações derivadas), lenda só com ressalva, título em pergunta sem pressupor o não confirmado |
+| **cenas** | narração com tempos + fatos + imagens → `cenas.json` | schema estrito, âncoras que existem na fala, ritmo e variedade, texto curto, número na tela existe nos fatos, foto com crédito, ilustração rotulada |
+| **crítico visual** | quadros renderizados → correções | buraco de fundo sólido, quadro vazio e elemento fora da tela (por código, via `--elements`); parecer do modelo com visão sobre legibilidade e composição |
+
+A decisão de projeto mais importante: o `corpo.py` de cada capítulo, antes escrito à mão, virou uma **especificação
+declarativa de cenas** (JSON validado) que o modelo gera e um **compilador determinístico** transforma em HyperFrames
+(HTML + GSAP). O modelo escolhe *o quê* e *quando*; coordenadas, fontes e animação são código.
+
+## Provedores
+
+`LLMProvider` é uma interface de uma função. Implementações: **Anthropic** (SDK oficial, Claude Opus 5.5 por padrão,
+raciocínio adaptativo, streaming, imagens), **Gemini** (REST, ainda sem teste com chave real) e `FakeProvider` para
+testes. Credenciais vêm só do ambiente (`ant auth login` ou `ANTHROPIC_API_KEY`).
+
+## Uso
 
 ```bash
+# 1. Demonstração completa, offline e sem custo (agentes roteirizados, mesmos validadores e mesmo grafo)
+python examples/offline_demo.py
+
+# 2. Controle do fluxo
 memoria-pipeline init demo --tema "Tema de teste" --chapters 2
-memoria-pipeline run demo --stub          # roda até o primeiro portão e para
-memoria-pipeline reject demo --stub --note "escolher outro tema"   # a nota volta ao estágio
-memoria-pipeline approve demo --stub      # segue até o próximo portão
-memoria-pipeline status demo              # status, tentativas e custo por estágio
-memoria-pipeline events demo              # log de eventos (JSONL)
+memoria-pipeline run demo --stub                         # roda até o primeiro portão e para
+memoria-pipeline reject demo --stub --note "outro tema"  # a nota volta ao estágio
+memoria-pipeline approve demo --stub
+memoria-pipeline status demo
+memoria-pipeline events demo
+
+# 3. Agentes reais (usa a API, gera custo)
+memoria-pipeline run meu-video --agents anthropic
+memoria-pipeline run meu-video --agents anthropic --visual-review   # liga o crítico visual
+
+# 4. Medição
+memoria-pipeline report    # custo, tempo, aprovação por portão, 1ª tentativa dos agentes
+memoria-pipeline eval      # avaliação por mutação dos validadores (offline)
 ```
 
 Cada comando é um processo novo: o estado fica em `runs/<slug>/state.yaml` e a posição no grafo num checkpoint
-SQLite, então dá para fechar o terminal num portão e voltar no dia seguinte. Sem `--stub`, os estágios sem adaptador
-viram **passos manuais** (o grafo para e pede que você faça e aprove, como no fluxo original). Com
-`MEMORIA_LEGACY_DIR` apontando para o pipeline original, os estágios determinísticos rodam os scripts de lá.
+SQLite, então dá para fechar o terminal num portão e voltar no dia seguinte. Sem `--stub`, estágios sem adaptador
+viram **passos manuais** (o grafo para e pede que você faça e aprove).
 
-## O que já existe
+## Resultados medidos
+
+**Avaliação por mutação** (`memoria-pipeline eval`, roda no CI sem chave): 21 falhas do tipo que um modelo comete são
+injetadas, uma por vez, num conjunto limpo e inventado. **21 de 21 detectadas** com o código de erro esperado, e **0
+falsos alarmes** no conjunto limpo. Se alguém afrouxar um validador, a taxa cai e o CI falha. Limite: mede o que foi
+injetado, não os erros futuros do modelo; o validador de números, por exemplo, não distingue "cinco anos" quando
+coincide com uma diferença real entre anos.
+
+**Execuções reais** (Claude Opus 5.5, dossiê e capítulo reais de um vídeo do canal, uma execução cada, sem repetição):
+
+| Estágio | Tentativas até passar nos validadores | Custo |
+|---|---|---|
+| fatos (30 fatos) | 2 | US$ 0,61 |
+| roteiro (~1.100 palavras) | 3 | US$ 0,47–0,61 |
+| cenas (capítulo de 80 s, 12 cenas) | 1 | US$ 0,15 |
+| crítico visual (1 correção, 24 quadros) | — | US$ 0,50 |
+
+São medidas de uma execução, não de um conjunto de vídeos. O pipeline ainda não acumulou histórico de aprovações
+humanas suficiente para taxas de aprovação por portão: o `report` as calcula a partir do `state.yaml` conforme o uso.
+Por isso **não há aqui taxa de aprovação nem comparação com o fluxo manual**.
+
+## O que não está feito
+
+- **Juiz calibrado com humanos:** exige rótulos de aprovação e rejeição; o `state.yaml` já registra cada decisão com
+  nota, mas ainda não há volume.
+- **Qualidade narrativa:** os validadores garantem fidelidade aos fatos, não que o roteiro seja bom. Os roteiros
+  gerados saem secos; isso é avaliação humana, não código.
+- **Provedor Gemini** sem teste real; **narração, imagens e trilha** continuam passos manuais ou do pipeline
+  original (privado). Serviços de terceiros acionados por automação de navegador ficam fora do repositório.
+- **Demonstração em vídeo:** não gravada. O substituto é `examples/offline_demo.py`, reproduzível por qualquer pessoa.
+
+## Código
 
 | | |
 |---|---|
-| [`stages.py`](src/memoria_pipeline/stages.py) | Grafo declarativo de 19 estágios (tipo, entradas, saídas, portão, validadores) |
-| [`state.py`](src/memoria_pipeline/state.py) | Máquina de estados por estágio e por capítulo, notas de rejeição, custo, persistência |
-| [`graph.py`](src/memoria_pipeline/graph.py) | Grafo LangGraph gerado dos estágios: um nó por estágio e capítulo, `interrupt()` nos portões, laço de rejeição |
-| [`adapters.py`](src/memoria_pipeline/adapters.py) | Adaptadores: subprocesso (scripts existentes), stub, passo manual |
-| [`runner.py`](src/memoria_pipeline/runner.py), [`cli.py`](src/memoria_pipeline/cli.py) | Execução retomável e linha de comando |
-| [`events.py`](src/memoria_pipeline/events.py) | Log de eventos por execução (base das métricas da Fase 5) |
-| [`legacy.py`](src/memoria_pipeline/legacy.py) | Importador tolerante dos `video.yaml` antigos (texto livre, YAML quebrado) |
-| [`docs/`](docs) | Estágios, fronteira de publicação, manifesto de extração e relatório de importação |
+| [`stages.py`](src/memoria_pipeline/stages.py), [`graph.py`](src/memoria_pipeline/graph.py) | Grafo declarativo de 19 estágios → grafo LangGraph (nó por estágio e capítulo, `interrupt()` nos portões, laço de rejeição) |
+| [`state.py`](src/memoria_pipeline/state.py), [`runner.py`](src/memoria_pipeline/runner.py), [`events.py`](src/memoria_pipeline/events.py) | Estado por estágio e capítulo, retomada, custo, log de eventos |
+| [`agents/`](src/memoria_pipeline/agents) | Agentes de fatos, roteiro e cenas; adaptador de montagem com o laço do crítico |
+| [`validators.py`](src/memoria_pipeline/validators.py), [`numeros.py`](src/memoria_pipeline/numeros.py) | Validadores de fatos, roteiro e título; leitor de números falados em pt-BR |
+| [`scenes.py`](src/memoria_pipeline/scenes.py), [`layout.py`](src/memoria_pipeline/layout.py), [`compiler.py`](src/memoria_pipeline/compiler.py) | Spec de cenas, layout determinístico, compilador para HyperFrames |
+| [`critic.py`](src/memoria_pipeline/critic.py) | Crítico visual: checagens por código e parecer do modelo |
+| [`evals.py`](src/memoria_pipeline/evals.py), [`metrics.py`](src/memoria_pipeline/metrics.py) | Avaliação por mutação e métricas por execução |
+| [`docs/`](docs) | Estágios, plano, fronteira de publicação, manifesto de extração |
 
-## Rodar os testes
+## Desenvolvimento
 
 ```bash
 python -m venv .venv
 .venv/Scripts/python -m pip install -e ".[dev]"   # Linux/macOS: .venv/bin/python
-.venv/Scripts/python -m pytest
+.venv/Scripts/python -m pytest && .venv/Scripts/python -m ruff check .
 ```
+
+O render e o `hyperframes check` precisam de Node.js (`npx`); os testes não precisam.
+
+## Fronteira de publicação
+
+Repositório público: sem chaves, sem mídia de terceiros, sem dados do canal nem de clientes. Detalhes em
+[`docs/publication-boundary.md`](docs/publication-boundary.md).
 
 ## Licença
 
