@@ -113,6 +113,26 @@ def cmd_events(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_report(args: argparse.Namespace) -> int:
+    from .metrics import report_markdown, video_metrics
+
+    runs = Path(args.runs_dir)
+    slugs = args.slugs or sorted(p.parent.name for p in runs.glob("*/state.yaml"))
+    if not slugs:
+        print(f"nenhuma execução em {runs}")
+        return 1
+    print(report_markdown([video_metrics(runs / s) for s in slugs]))
+    return 0
+
+
+def cmd_eval(args: argparse.Namespace) -> int:
+    from .evals import run_eval
+
+    rep = run_eval()
+    print(rep.markdown())
+    return 0 if rep.ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="memoria-pipeline", description=__doc__.split("\n")[0])
     ap.add_argument("--runs-dir", default="runs", help="pasta das execuções (padrão: ./runs)")
@@ -157,8 +177,15 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--note", default="")
         p.set_defaults(fn=fn)
 
+    p = sub.add_parser("report", help="custo, tempo e aprovação por vídeo (lê state.yaml e *.validacao.json)")
+    p.add_argument("slugs", nargs="*")
+    p.set_defaults(fn=cmd_report)
+
+    p = sub.add_parser("eval", help="avaliação por mutação dos validadores (offline, sem custo)")
+    p.set_defaults(fn=cmd_eval)
+
     args = ap.parse_args(argv)
-    if args.cmd in ("status", "events"):
+    if args.cmd in ("status", "events", "report", "eval"):
         args.stub = False
     return args.fn(args)
 
