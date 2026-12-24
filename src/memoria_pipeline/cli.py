@@ -167,6 +167,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
         import uvicorn
 
         from .api import create_app, token_from_env
+        from .webhook import notifier_from_env
     except ImportError:
         print("faltam as dependências da API: pip install 'memoria-pipeline[api]'")
         return 1
@@ -177,7 +178,11 @@ def cmd_serve(args: argparse.Namespace) -> int:
     runs = Path(args.runs_dir)
     runs.mkdir(parents=True, exist_ok=True)
     app = create_app(
-        runs, lambda: registry_from_options(args.stub, args.agents, args.visual_review), token=token
+        runs,
+        lambda: registry_from_options(args.stub, args.agents, args.visual_review),
+        token=token,
+        notifier=notifier_from_env(),
+        public_url=os.environ.get("MEMORIA_PUBLIC_URL"),
     )
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     return 0

@@ -11,6 +11,7 @@ automações (n8n, scripts). O estado vem de `state.yaml`; quem muda o estado co
 from __future__ import annotations
 
 import hmac
+import logging
 import os
 import threading
 from collections.abc import Callable
@@ -27,7 +28,9 @@ from .metrics import video_metrics
 from .runner import Outcome, Runner, run_dir_for
 from .stages import BY_ID
 from .state import Status, VideoState
+from .webhook import Notifier
 
+log = logging.getLogger(__name__)
 WEB_DIR = Path(__file__).parent / "web"
 TEXT_SUFFIXES = {".md", ".txt", ".json", ".yaml", ".yml", ".html", ".css", ".js"}
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
@@ -51,8 +54,11 @@ def outcome_dict(out: Outcome) -> dict[str, Any]:
 class Jobs:
     """Um trabalho por execução. `background=False` roda na hora (testes determinísticos)."""
 
-    def __init__(self, background: bool = True):
+    def __init__(
+        self, background: bool = True, on_finish: Callable[[str, dict[str, Any]], None] | None = None
+    ):
         self.background = background
+        self.on_finish = on_finish
         self._lock = threading.Lock()
         self._jobs: dict[str, dict[str, Any]] = {}
 
@@ -75,6 +81,11 @@ class Jobs:
                 result = {"state": "error", "error": f"{type(exc).__name__}: {exc}"}
             with self._lock:
                 self._jobs[slug] = {"action": action, **result}
+            if self.on_finish:
+                try:
+                    self.on_finish(slug, {"action": action, **result})
+                except Exception:
+                    log.exception("falha ao avisar o fim do trabalho de %s", slug)
 
         if self.background:
             threading.Thread(target=work, name=f"job-{slug}", daemon=True).start()
@@ -142,9 +153,40 @@ def create_app(
     registry_factory: Callable[[], Registry],
     token: str | None = None,
     background: bool = True,
+    notifier: Notifier | None = None,
+    public_url: str | None = None,
 ) -> FastAPI:
     runs = Path(runs_dir)
-    jobs = Jobs(background)
+
+    def finished(slug: str, job: dict[str, Any]) -> None:
+        """Avisa o receptor (n8n etc.) do que aconteceu; falha de entrega vai para o log de eventos."""
+        if notifier is None:
+            return
+        run_dir = run_dir_for(runs, slug)
+        st = VideoState.load(run_dir / "state.yaml")
+        out = job.get("outcome") or {}
+        kind = {"gate": "gate_opened", "finished": "run_finished", "failed": "run_failed"}.get(
+            out.get("kind"), "job_error"
+        )
+        gate = pending_gate(st, registry_factory())
+        payload = {
+            "event": kind,
+            "slug": slug,
+            "tema": st.tema,
+            "action": job["action"],
+            "gate": gate,
+            "failed": out.get("failed"),
+            "error": job.get("error"),
+            "cost_usd": round(st.total_cost().usd, 4),
+            "url": f"{public_url.rstrip('/')}/#{slug}" if public_url else None,
+        }
+        try:
+            notifier(payload)
+            EventLog(run_dir / "events.jsonl").emit("webhook_sent", webhook_event=kind)
+        except Exception as exc:  # noqa: BLE001 - receptor fora do ar não pode derrubar o servidor
+            EventLog(run_dir / "events.jsonl").emit("webhook_failed", webhook_event=kind, error=str(exc))
+
+    jobs = Jobs(background, finished)
     app = FastAPI(
         title="memoria-pipeline", version="0.1.0", docs_url="/api/docs", openapi_url="/api/openapi.json"
     )

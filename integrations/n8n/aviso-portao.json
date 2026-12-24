@@ -1,0 +1,95 @@
+{
+  "name": "Memória — aviso de portão",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "memoria-callback",
+        "authentication": "headerAuth",
+        "options": {}
+      },
+      "id": "callback",
+      "name": "Callback do pipeline",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "memoria-callback",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Memoria webhook token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const b = $input.first().json.body;\nconst g = b.gate;\nconst titles = {\n  gate_opened: g ? `Portão aberto: ${g.title}${g.item ? ' (capítulo ' + g.item + ')' : ''}` : 'Portão aberto',\n  run_finished: 'Todos os estágios concluídos',\n  run_failed: 'Falha: ' + (b.failed || ''),\n  job_error: 'Erro no servidor: ' + (b.error || ''),\n};\nconst lines = [`Vídeo: ${b.tema} (${b.slug})`, `Custo até agora: US$ ${b.cost_usd}`];\nif (g) {\n  lines.push(g.gate === 'manual' ? 'Passo manual: faça e aprove.' : 'Aguarda sua aprovação.');\n  if (g.note_atual) lines.push('Resultado: ' + g.note_atual);\n  if (g.artifacts && g.artifacts.length) lines.push('Artefatos: ' + g.artifacts.join(', '));\n}\nif (b.url) lines.push('Abrir: ' + b.url);\nreturn [{ json: { subject: '[memoria-pipeline] ' + (titles[b.event] || b.event), text: lines.join('\\n') } }];"
+      },
+      "id": "montar",
+      "name": "Montar mensagem",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $env.MEMORIA_MAIL_FROM }}",
+        "toEmail": "={{ $env.MEMORIA_MAIL_TO }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.text }}",
+        "options": {}
+      },
+      "id": "email",
+      "name": "Enviar e-mail",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        520,
+        0
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "",
+          "name": "SMTP"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Callback do pipeline": {
+      "main": [
+        [
+          {
+            "node": "Montar mensagem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Montar mensagem": {
+      "main": [
+        [
+          {
+            "node": "Enviar e-mail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "description": "Recebe o webhook do memoria-pipeline (portão aberto, fim, falha) e avisa por e-mail com o resumo e o link da interface."
+  }
+}

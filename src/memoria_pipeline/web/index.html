@@ -214,6 +214,7 @@ async function render() {
 }
 
 refreshRuns();
+if (location.hash.length > 1) openRun(decodeURIComponent(location.hash.slice(1)));
 </script>
 </body>
 </html>

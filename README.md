@@ -114,6 +114,29 @@ privilégios, volume `/data` para as execuções e `HEALTHCHECK`. O CI constrói
 autenticação. Para publicar numa nuvem basta apontar o serviço para a imagem, definir `MEMORIA_API_TOKEN` (e a chave
 do provedor, se usar `--agents`) e montar um volume em `/data`.
 
+## Automação com n8n
+
+A API é o ponto de integração: o n8n chama as rotas, e o servidor avisa o n8n por **webhook de saída** quando um
+trabalho termina. Dois fluxos prontos em [`integrations/n8n/`](integrations/n8n) (importar em *Workflows → Import*):
+
+- **`novo-video.json`:** um `POST` com `{slug, tema, chapters}` cria a execução e roda até o primeiro portão.
+- **`aviso-portao.json`:** recebe o aviso do pipeline (`gate_opened`, `run_finished`, `run_failed`, `job_error`) e manda
+  um e-mail com o portão, os artefatos e o link da interface (`MEMORIA_PUBLIC_URL`) para aprovar ou rejeitar.
+
+```bash
+export MEMORIA_WEBHOOK_URL=http://n8n:5678/webhook/memoria-callback
+export MEMORIA_WEBHOOK_TOKEN=...      # vai em Authorization: Bearer (credencial "Header Auth" do nó Webhook)
+export MEMORIA_WEBHOOK_SECRET=...     # opcional: X-Memoria-Signature = sha256 HMAC do corpo
+export MEMORIA_PUBLIC_URL=https://pipeline.exemplo.com
+```
+
+O endereço do webhook vem só do ambiente: quem chama a API não escolhe para onde o servidor envia dados, e só
+`http(s)` é aceito. Falha de entrega vira `webhook_failed` no log de eventos e nunca derruba o trabalho. No n8n,
+defina `MEMORIA_API_URL`, o token da API (credencial *Header Auth* chamada "Memoria API token") e o SMTP.
+
+> Os fluxos foram escritos à mão e validados por teste (nós ligados, rotas que existem na API), mas **ainda não os
+> importei numa instância n8n**. Os testes do webhook usam um receptor HTTP real, não o n8n.
+
 ## Resultados medidos
 
 **Avaliação por mutação** (`memoria-pipeline eval`, roda no CI sem chave): 21 falhas do tipo que um modelo comete são
@@ -165,6 +188,7 @@ Por isso **não há aqui taxa de aprovação nem comparação com o fluxo manual
 | [`critic.py`](src/memoria_pipeline/critic.py) | Crítico visual: checagens por código e parecer do modelo |
 | [`rag.py`](src/memoria_pipeline/rag.py) | Divisão em trechos com deslocamentos, BM25, localização de citações |
 | [`api.py`](src/memoria_pipeline/api.py), [`web/`](src/memoria_pipeline/web) | API HTTP, trabalhos em segundo plano, interface web dos portões |
+| [`webhook.py`](src/memoria_pipeline/webhook.py), [`integrations/n8n/`](integrations/n8n) | Aviso de saída assinado e fluxos do n8n |
 | [`evals.py`](src/memoria_pipeline/evals.py), [`metrics.py`](src/memoria_pipeline/metrics.py) | Avaliação por mutação e métricas por execução |
 | [`docs/`](docs) | Estágios, plano, fronteira de publicação, manifesto de extração |
 

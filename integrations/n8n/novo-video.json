@@ -1,0 +1,111 @@
+{
+  "name": "Memória — novo vídeo",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "memoria-novo-video",
+        "authentication": "headerAuth",
+        "options": {}
+      },
+      "id": "gatilho",
+      "name": "Novo vídeo (webhook)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "memoria-novo-video",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Memoria webhook token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.MEMORIA_API_URL }}/api/runs",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ slug: $json.body.slug, tema: $json.body.tema, chapters: $json.body.chapters || 7 }) }}"
+      },
+      "id": "criar-execução",
+      "name": "Criar execução",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        260,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Memoria API token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.MEMORIA_API_URL + \"/api/runs/\" + $(\"Novo vídeo (webhook)\").item.json.body.slug + \"/run\" }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "rodar-até-o-primeiro-portão",
+      "name": "Rodar até o primeiro portão",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        520,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Memoria API token"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Novo vídeo (webhook)": {
+      "main": [
+        [
+          {
+            "node": "Criar execução",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Criar execução": {
+      "main": [
+        [
+          {
+            "node": "Rodar até o primeiro portão",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "description": "POST {slug, tema, chapters} cria a execução no memoria-pipeline e roda até o primeiro portão. O aviso de portão aberto chega pelo outro fluxo."
+  }
+}
