@@ -6,7 +6,7 @@ from memoria_pipeline.adapters import StageContext, StageResult, SubprocessAdapt
 from memoria_pipeline.events import EventLog
 from memoria_pipeline.graph import check_plan, execution_plan
 from memoria_pipeline.runner import Runner
-from memoria_pipeline.state import Status
+from memoria_pipeline.state import Cost, Status
 
 
 def make_run(tmp_path: Path, registry, chapters=("01", "02")) -> Runner:
@@ -132,3 +132,13 @@ def test_subprocess_adapter_runs_commands_and_collects_artifacts(tmp_path):
     bad = SubprocessAdapter([[sys.executable, "-c", "raise SystemExit(3)"]], tmp_path)
     with pytest.raises(RuntimeError, match="saiu com 3"):
         bad(ctx)
+
+
+def test_model_time_is_not_counted_twice(tmp_path):
+    """O adaptador informa os segundos das chamadas ao modelo, que já estão dentro do tempo do estágio."""
+    registry = {**stub_registry(), "pauta": lambda ctx: StageResult(cost=Cost(output_tokens=7, seconds=500))}
+    r = make_run(tmp_path, registry)
+    r.run()
+    cost = r.state().stages["pauta"].cost
+    assert cost.output_tokens == 7
+    assert cost.seconds < 100

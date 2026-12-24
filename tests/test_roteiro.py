@@ -327,3 +327,17 @@ def test_negative_statements_count_as_hedges():
     ):
         assert HEDGE.search(phrase), phrase
     assert not HEDGE.search("O nome veio da lama das estradas.")
+
+
+def test_number_of_unconfirmed_item_is_valid_only_where_it_is_cited():
+    """Visto com o Gemini: o validador recusava "dezoito horas" mesmo com a citação e a ressalva certas."""
+    fatos = FATOS_N + "- [N09] A viagem durava 18 horas. «a viagem podia durar 18 horas ou mais» (fonte: x)\n"
+    rules = RoteiroRules(min_words=1, min_cited_words=99)
+
+    def numbers_flagged(paragraph):
+        script = f"## Capítulo 1 — A\n\n{paragraph}\n"
+        return [i for i in validate_roteiro(script, fatos, rules) if i.code == "numero"]
+
+    assert numbers_flagged("Segundo a tradição, a viagem teria levado dezoito horas. <!-- N09 -->") == []
+    assert numbers_flagged("A viagem levava dezoito horas.")
+    assert numbers_flagged("Segundo a tradição, teria levado dezenove horas. <!-- N09 -->")

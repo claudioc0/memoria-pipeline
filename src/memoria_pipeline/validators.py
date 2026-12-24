@@ -211,7 +211,11 @@ def validate_roteiro(roteiro: str, fatos_md: str, rules: RoteiroRules | None = N
     if rules.check_numbers:
         from .numeros import check_numbers  # importação tardia: numeros.py usa tipos deste módulo
 
-        issues += check_numbers(paras, "\n".join(facts.values()))
+        # Número de item não confirmado (N..) vale só no parágrafo que o cita, onde a ressalva já foi exigida acima.
+        confirmed = list(facts.values())
+        for p in paras:
+            doubtful = [unconfirmed[fid] for fid in p.cited if fid in unconfirmed]
+            issues += check_numbers([p], "\n".join(confirmed + doubtful))
 
     return issues
 

@@ -115,7 +115,7 @@ def build_graph(
                     events.emit("stage_failed", stage=stage, item=item, error=str(exc))
                     return {}
                 cost = result.cost or Cost()
-                cost.seconds += time.monotonic() - t0
+                cost.seconds = time.monotonic() - t0  # tempo do estágio; já inclui o das chamadas ao modelo
                 gate = spec.gate or adapter is None
                 st.finish(
                     stage,
