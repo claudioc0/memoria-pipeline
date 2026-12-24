@@ -125,6 +125,30 @@ def cmd_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_search(args: argparse.Namespace) -> int:
+    from .agents.base import read_text_tolerant
+    from .rag import BM25, chunk_text
+
+    target = Path(args.path)
+    if not target.exists():
+        print(f"não existe: {target}")
+        return 1
+    files = sorted(target.rglob("*.md")) if target.is_dir() else [target]
+    chunks, owner = [], {}
+    for f in files:
+        for c in chunk_text(read_text_tolerant(f)):
+            c = type(c)(f"{len(chunks) + 1:04d}", c.text, c.start, c.end, c.heading)
+            chunks.append(c)
+            owner[c.id] = f.name
+    if not chunks:
+        print(f"nada para indexar em {target}")
+        return 1
+    for hit in BM25(chunks).search(args.query, args.k):
+        c = hit.chunk
+        print(f"[{hit.score:5.2f}] {owner[c.id]} · {c.heading or '-'}\n    {' '.join(c.text.split())[:240]}")
+    return 0
+
+
 def cmd_eval(args: argparse.Namespace) -> int:
     from .evals import run_eval
 
@@ -181,11 +205,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("slugs", nargs="*")
     p.set_defaults(fn=cmd_report)
 
+    p = sub.add_parser("search", help="busca BM25 em um arquivo ou pasta de .md (ex.: roteiros anteriores)")
+    p.add_argument("path")
+    p.add_argument("query")
+    p.add_argument("-k", type=int, default=5)
+    p.set_defaults(fn=cmd_search)
+
     p = sub.add_parser("eval", help="avaliação por mutação dos validadores (offline, sem custo)")
     p.set_defaults(fn=cmd_eval)
 
     args = ap.parse_args(argv)
-    if args.cmd in ("status", "events", "report", "eval"):
+    if args.cmd in ("status", "events", "report", "eval", "search"):
         args.stub = False
     return args.fn(args)
 

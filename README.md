@@ -30,7 +30,7 @@ flowchart LR
 
 | Estágio de agente | Entrada → saída | O que o código confere antes do humano |
 |---|---|---|
-| **fatos** | dossiê → `fatos.md` | cada fato traz um **trecho literal** do dossiê (existe, normalizado); todo número da afirmação está no trecho; lendas ficam em `N..` e não podem virar fato |
+| **fatos** | dossiê → `fatos.md` (com **RAG** em dossiês longos) | cada fato traz um **trecho literal** do dossiê (existe, normalizado); todo número da afirmação está no trecho; lendas ficam em `N..` e não podem virar fato |
 | **roteiro** | fatos → roteiro + título | contagem de palavras, `[pausa]` por capítulo e só depois de frase inteira, grafias do TTS, citação `<!-- F01 -->` por parágrafo, números falados contra os fatos (inclusive durações derivadas), lenda só com ressalva, título em pergunta sem pressupor o não confirmado |
 | **cenas** | narração com tempos + fatos + imagens → `cenas.json` | schema estrito, âncoras que existem na fala, ritmo e variedade, texto curto, número na tela existe nos fatos, foto com crédito, ilustração rotulada |
 | **crítico visual** | quadros renderizados → correções | buraco de fundo sólido, quadro vazio e elemento fora da tela (por código, via `--elements`); parecer do modelo com visão sobre legibilidade e composição |
@@ -65,12 +65,23 @@ memoria-pipeline run meu-video --agents anthropic --visual-review   # liga o cr�
 
 # 4. Medição
 memoria-pipeline report    # custo, tempo, aprovação por portão, 1ª tentativa dos agentes
-memoria-pipeline eval      # avaliação por mutação dos validadores (offline)
+memoria-pipeline eval      # avaliação por mutação dos validadores e da recuperação (offline)
+memoria-pipeline search roteiros/ "greve da empresa X"   # busca BM25 em arquivos .md
 ```
 
 Cada comando é um processo novo: o estado fica em `runs/<slug>/state.yaml` e a posição no grafo num checkpoint
 SQLite, então dá para fechar o terminal num portão e voltar no dia seguinte. Sem `--stub`, estágios sem adaptador
 viram **passos manuais** (o grafo para e pede que você faça e aprove).
+
+## RAG sobre o dossiê
+
+Em dossiês longos (`rag="auto"`, a partir de 20 mil caracteres) o agente de fatos não recebe o texto inteiro. Um passo
+de planejamento gera de 12 a 20 consultas, somadas aos títulos do dossiê; um **BM25** próprio (sem dependências,
+com acento e radical leve para o português) recupera os trechos, que entram no prompt com marcadores `[C007 · seção]`.
+O validador não muda: o trecho literal continua sendo conferido contra o dossiê completo, então a recuperação não
+afrouxa a checagem de fidelidade. Cada fato sai com sua origem em `fatos.fontes.json` (trecho, posição e se foi
+recuperado). `Retriever` é uma interface de uma função: um recuperador por embeddings entra atrás dela e se compara
+com as mesmas métricas.
 
 ## Resultados medidos
 
@@ -80,16 +91,24 @@ falsos alarmes** no conjunto limpo. Se alguém afrouxar um validador, a taxa cai
 injetado, não os erros futuros do modelo; o validador de números, por exemplo, não distingue "cinco anos" quando
 coincide com uma diferença real entre anos.
 
+**Recuperação** (`memoria-pipeline eval`): conjunto sintético de 60 perguntas reescritas sobre 12 empresas de
+vocabulário parecido. BM25 chega a recall@5 de 1,00 e recall@3 de 0,97 (MRR 0,65), contra 0,15 e 0,08 da linha de
+base sem recuperação; o CI falha se recall@5 cair abaixo de 0,95. O conjunto é fácil de propósito e serve para
+detectar regressão. Num dossiê real (54 mil caracteres, 30 fatos, a pergunta é a própria afirmação do fato), recall@1,
+@3 e @5 foram 0,70, 0,93 e 1,00; esse número é otimista, porque a afirmação foi escrita pelo modelo a partir do trecho
+e compartilha vocabulário com ele.
+
 **Execuções reais** (Claude Opus 5.5, dossiê e capítulo reais de um vídeo do canal, uma execução cada, sem repetição):
 
 | Estágio | Tentativas até passar nos validadores | Custo |
 |---|---|---|
-| fatos (30 fatos) | 2 | US$ 0,61 |
+| fatos (30 fatos, dossiê inteiro no prompt) | 2 | US$ 0,61 |
+| fatos (29 fatos, RAG: 49 de 92 trechos, 57% dos caracteres) | 3 | US$ 0,75 |
 | roteiro (~1.100 palavras) | 3 | US$ 0,47–0,61 |
 | cenas (capítulo de 80 s, 12 cenas) | 1 | US$ 0,15 |
 | crítico visual (1 correção, 24 quadros) | — | US$ 0,50 |
 
-São medidas de uma execução, não de um conjunto de vídeos. O pipeline ainda não acumulou histórico de aprovações
+São medidas de uma execução, não de um conjunto de vídeos. Neste dossiê de 54 mil caracteres o RAG **não economizou**: o planejamento das consultas e uma tentativa a mais custaram mais do que enviar o texto inteiro. O ganho esperado está em dossiês que não cabem no contexto, ainda não medido. O pipeline ainda não acumulou histórico de aprovações
 humanas suficiente para taxas de aprovação por portão: o `report` as calcula a partir do `state.yaml` conforme o uso.
 Por isso **não há aqui taxa de aprovação nem comparação com o fluxo manual**.
 
@@ -113,6 +132,7 @@ Por isso **não há aqui taxa de aprovação nem comparação com o fluxo manual
 | [`validators.py`](src/memoria_pipeline/validators.py), [`numeros.py`](src/memoria_pipeline/numeros.py) | Validadores de fatos, roteiro e título; leitor de números falados em pt-BR |
 | [`scenes.py`](src/memoria_pipeline/scenes.py), [`layout.py`](src/memoria_pipeline/layout.py), [`compiler.py`](src/memoria_pipeline/compiler.py) | Spec de cenas, layout determinístico, compilador para HyperFrames |
 | [`critic.py`](src/memoria_pipeline/critic.py) | Crítico visual: checagens por código e parecer do modelo |
+| [`rag.py`](src/memoria_pipeline/rag.py) | Divisão em trechos com deslocamentos, BM25, localização de citações |
 | [`evals.py`](src/memoria_pipeline/evals.py), [`metrics.py`](src/memoria_pipeline/metrics.py) | Avaliação por mutação e métricas por execução |
 | [`docs/`](docs) | Estágios, plano, fronteira de publicação, manifesto de extração |
 

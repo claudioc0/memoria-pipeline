@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import copy
 import json
+import random
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from .rag import BM25, Chunk, Retriever, chunk_text
 from .scenes import Asset, Timing, Word, parse_spec, validate_scenes
 from .validators import (
     FatosRules,
@@ -240,10 +242,119 @@ MUTATIONS: tuple[Mutation, ...] = (
 )  # fmt: skip
 
 
+# --- recuperação (RAG) -------------------------------------------------------------------------------------
+
+NOMES = ("Cantagalo", "Estrela do Vale", "Rio Claro", "Pedra Azul", "Aurora", "Serra Verde", "Tupã", "Horizonte",
+         "Caravela", "Ouro Fino", "Mantiqueira", "Sol Nascente", "Pioneira", "Vale do Sul", "Brasa", "Ipê")  # fmt: skip
+SOBRENOMES = ("Moreira", "Duarte", "Salles", "Nogueira", "Prado", "Teixeira", "Barros", "Lacerda")
+
+
+@dataclass(frozen=True)
+class RagQuery:
+    question: str
+    gold: str  # trecho único que contém a resposta
+
+
+def rag_corpus(companies: int = 12, seed: int = 7) -> tuple[str, list[RagQuery]]:
+    """Dossiê sintético com várias empresas de vocabulário parecido (só o nome e os dados distinguem) + perguntas.
+
+    Cada pergunta é reescrita (sinônimos, outra ordem) para não ser cópia do trecho. É um teste controlado e
+    fácil de propósito: serve para detectar regressão do recuperador, não para estimar desempenho em dossiês reais.
+    """
+    rng = random.Random(seed)
+    names = rng.sample(NOMES, companies)
+    parts, queries = ["# Dossiê — empresas de ônibus do interior\n"], []
+    for name in names:
+        year, sold = rng.randint(1930, 1965), rng.randint(1970, 2005)
+        fleet, price = rng.randint(3, 12), rng.randint(2, 90)
+        founders = rng.choice(SOBRENOMES)
+        route = rng.choice(NOMES)
+        facts = [
+            (
+                f"A Viação {name} foi fundada em {year} pelos irmãos {founders}, com {fleet} ônibus usados.",
+                f"fundada em {year} pelos irmãos {founders}",
+                f"quem criou a {name} e com quantos veículos começou?",
+            ),
+            (
+                f"Em {sold} os herdeiros venderam a {name} por cerca de R$ {price} milhões a um grupo do Sul.",
+                f"venderam a {name} por cerca de R$ {price} milhões",
+                f"por quanto a {name} mudou de mãos e em que ano?",
+            ),
+            (
+                f"A linha principal da {name} ligava a cidade de {route} à capital, em oito horas de estrada de terra.",
+                f"linha principal da {name} ligava a cidade de {route}",
+                f"qual era o trajeto mais importante da {name}?",
+            ),
+            (
+                f"Segundo a tradição oral, o nome {name} teria vindo de um fazendeiro, sem registro escrito disso.",
+                f"nome {name} teria vindo de um fazendeiro",
+                f"o que se conta sobre a origem do nome {name}?",
+            ),
+            (
+                f"A frota da {name} foi repintada de vermelho e creme no ano seguinte à venda, mantendo o nome antigo.",
+                f"frota da {name} foi repintada de vermelho e creme",
+                f"de que cores ficaram os ônibus da {name} depois da mudança?",
+            ),
+        ]
+        parts.append(f"## Viação {name}\n")
+        for text, gold, question in facts:
+            parts.append(text + " Os registros da época são escassos e divergem em detalhes menores.\n")
+            queries.append(RagQuery(question, gold))
+    return "\n".join(parts), queries
+
+
+def rag_metrics(retriever: Retriever, chunks: list[Chunk], queries: list[RagQuery], ks=(1, 3, 5)) -> dict:
+    ranks = []
+    for q in queries:
+        hits = retriever.search(q.question, max(ks) * 4)
+        pos = next((n for n, h in enumerate(hits, 1) if q.gold in h.chunk.text), None)
+        ranks.append(pos)
+    out = {f"recall@{k}": sum(1 for r in ranks if r and r <= k) / len(ranks) for k in ks}
+    out["mrr"] = sum(1 / r for r in ranks if r) / len(ranks)
+    return out
+
+
+class _FirstChunks:
+    """Linha de base sem recuperação: devolve os primeiros trechos, na ordem do documento."""
+
+    def __init__(self, chunks: list[Chunk]):
+        self.chunks = chunks
+
+    def search(self, query: str, k: int = 5):
+        from .rag import Hit
+
+        return [Hit(c, 0.0) for c in self.chunks[:k]]
+
+
+def rag_eval(companies: int = 12, seed: int = 7) -> dict:
+    text, queries = rag_corpus(companies, seed)
+    chunks = chunk_text(text, target=350, overlap=80)
+    missing = [q.gold for q in queries if not any(q.gold in c.text for c in chunks)]
+    if missing:  # um trecho de resposta cortado ao meio invalidaria a pergunta
+        raise AssertionError(f"resposta partida entre trechos: {missing[:2]}")
+    return {
+        "perguntas": len(queries),
+        "trechos": len(chunks),
+        "bm25": rag_metrics(BM25(chunks), chunks, queries),
+        "sem_recuperacao": rag_metrics(_FirstChunks(chunks), chunks, queries),
+    }
+
+
+RAG_MIN_RECALL_AT_5 = 0.95  # piso de regressão do recuperador no conjunto sintético (medido: 1,00)
+
+
 @dataclass
 class EvalReport:
     clean_errors: list[str]
     results: list[dict]
+    rag: dict = field(default_factory=dict)
+
+    @property
+    def rag_ok(self) -> bool:
+        if not self.rag:
+            return True
+        b, base = self.rag["bm25"], self.rag["sem_recuperacao"]
+        return b["recall@5"] >= RAG_MIN_RECALL_AT_5 and b["recall@3"] > base["recall@3"]
 
     @property
     def caught(self) -> int:
@@ -259,7 +370,7 @@ class EvalReport:
 
     @property
     def ok(self) -> bool:
-        return not self.clean_errors and self.caught == self.total
+        return not self.clean_errors and self.caught == self.total and self.rag_ok
 
     def markdown(self) -> str:
         lines = [
@@ -273,6 +384,18 @@ class EvalReport:
         for r in self.results:
             mark = "sim" if r["detectada"] else "**NÃO**"
             lines.append(f"| {r['id']} | {r['estagio']} | {r['esperado']} | {mark} | {r['imita']} |")
+        if self.rag:
+            b, base = self.rag["bm25"], self.rag["sem_recuperacao"]
+            lines += [
+                "",
+                f"## Recuperação (BM25) — {self.rag['perguntas']} perguntas, {self.rag['trechos']} trechos",
+                "",
+                "| método | recall@1 | recall@3 | recall@5 | MRR |",
+                "|---|---|---|---|---|",
+                f"| BM25 | {b['recall@1']:.2f} | {b['recall@3']:.2f} | {b['recall@5']:.2f} | {b['mrr']:.2f} |",
+                "| sem recuperação (primeiros trechos) "
+                + f"| {base['recall@1']:.2f} | {base['recall@3']:.2f} | {base['recall@5']:.2f} | {base['mrr']:.2f} |",
+            ]
         return "\n".join(lines)
 
 
@@ -294,4 +417,4 @@ def run_eval(mutations: tuple[Mutation, ...] = MUTATIONS) -> EvalReport:
                 "erros": [f"{s}/{i.code}" for s, i in found],
             }
         )
-    return EvalReport(clean, results)
+    return EvalReport(clean, results, rag_eval())
