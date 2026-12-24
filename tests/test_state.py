@@ -81,12 +81,12 @@ def test_readers_never_see_a_half_written_state(tmp_path):
     path = tmp_path / "state.yaml"
     st = VideoState.new("demo", "Tema", topological_order(), chapters=["01", "02"])
     st.save(path)
-    errors, stop = [], threading.Event()
+    errors, slugs, stop = [], set(), threading.Event()
 
     def read():
         while not stop.is_set():
             try:
-                assert VideoState.load(path).slug == "demo"
+                slugs.add(VideoState.load(path).slug)
             except Exception as exc:  # noqa: BLE001
                 errors.append(repr(exc))
 
@@ -100,4 +100,6 @@ def test_readers_never_see_a_half_written_state(tmp_path):
         stop.set()
         for t in readers:
             t.join(10)
-    assert errors == [] and [p.name for p in tmp_path.iterdir()] == ["state.yaml"]
+    assert errors == []
+    assert slugs == {"demo"}
+    assert [p.name for p in tmp_path.iterdir()] == ["state.yaml"]
