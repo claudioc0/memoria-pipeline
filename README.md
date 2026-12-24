@@ -125,6 +125,22 @@ privilégios, volume `/data` para as execuções e `HEALTHCHECK`. O CI constrói
 autenticação. Para publicar numa nuvem basta apontar o serviço para a imagem, definir `MEMORIA_API_TOKEN` (e a chave
 do provedor, se usar `--agents`) e montar um volume em `/data`.
 
+### Demonstração pública
+
+`memoria-pipeline serve --demo` (ou `MEMORIA_DEMO=1` na imagem) é o modo para um endereço aberto, sem token. As
+respostas dos agentes são roteirizadas, mas passam pelo grafo, pelos portões e pelos validadores reais; o primeiro
+rascunho dos fatos cita um trecho inventado, para se ver o validador reprovar e a segunda tentativa passar.
+
+- **Sem chave e sem custo:** o modo recusa iniciar junto com agentes reais, imagens por API ou publicação.
+- **Isolado:** cada visitante tem uma sessão (cookie `HttpOnly`) com pasta própria; ninguém vê as notas de ninguém.
+- **Limitado:** sem criar execuções, até 40 sessões, 30 novas por minuto, 150 ações por sessão e corpo de até 16 KB;
+  sessão parada há 15 minutos pode ser apagada. Quem está usando não é derrubado para dar lugar a outro.
+
+[`render.yaml`](render.yaml) descreve o deploy no plano gratuito do [Render](https://render.com/docs/free): *New →
+Blueprint*, escolher o repositório e aplicar. O plano dorme após 15 minutos sem visitas, então a primeira pode esperar
+cerca de um minuto, e o disco é apagado a cada reinício, o que a demonstração não estranha. Medido em Docker com os
+mesmos limites (0,1 CPU e 512 MB): 41 s para subir, 1,5 a 3 s por passo, 89 MB com 30 sessões.
+
 ## Automação com n8n
 
 A API é o ponto de integração: o n8n chama as rotas, e o servidor avisa o n8n por **webhook de saída** quando um
@@ -330,7 +346,7 @@ Por isso **não há aqui taxa de aprovação nem comparação com o fluxo manual
   gerados saem secos; isso é avaliação humana, não código.
 - **Provedor Gemini** sem teste real; **narração e trilha** continuam passos manuais ou do pipeline
   original (privado). Serviços de terceiros acionados por automação de navegador ficam fora do repositório.
-- **Demonstração em vídeo:** não gravada. O substituto é `examples/offline_demo.py`, reproduzível por qualquer pessoa.
+- **Demonstração em vídeo:** não gravada. O substituto é `examples/offline_demo.py` ou `serve --demo`, reproduzíveis por qualquer pessoa.
 
 ## Código
 
@@ -351,6 +367,7 @@ Por isso **não há aqui taxa de aprovação nem comparação com o fluxo manual
 | [`recorte.py`](src/memoria_pipeline/recorte.py) | Recorte de fundo verde por cor estimada da borda, furos e borda suave |
 | [`images.py`](src/memoria_pipeline/images.py), [`imagens.py`](src/memoria_pipeline/imagens.py) | `ImageProvider` (Gemini, fake) e estágio de imagens com teto de custo e retomada |
 | [`webhook.py`](src/memoria_pipeline/webhook.py), [`integrations/n8n/`](integrations/n8n) | Aviso de saída assinado e fluxos do n8n |
+| [`demo.py`](src/memoria_pipeline/demo.py), [`render.yaml`](render.yaml) | Demonstração pública: sessões isoladas, limites, deploy gratuito |
 | [`evals.py`](src/memoria_pipeline/evals.py), [`metrics.py`](src/memoria_pipeline/metrics.py) | Avaliação por mutação e métricas por execução |
 | [`docs/`](docs) | Estágios, plano, fronteira de publicação, manifesto de extração |
 

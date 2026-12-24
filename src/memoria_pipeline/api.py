@@ -159,6 +159,7 @@ def create_app(
     background: bool = True,
     notifier: Notifier | None = None,
     public_url: str | None = None,
+    demo: bool = False,
 ) -> FastAPI:
     runs = Path(runs_dir)
 
@@ -224,6 +225,11 @@ def create_app(
     def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
+    @app.get("/api/info")
+    def info() -> dict[str, bool]:
+        """A página usa isto para saber se é a demonstração pública (sem token e sem criar execuções)."""
+        return {"demo": demo}
+
     @app.get("/")
     def index() -> FileResponse:
         return FileResponse(WEB_DIR / "index.html", media_type="text/html")
@@ -250,6 +256,8 @@ def create_app(
 
     @app.post("/api/runs", status_code=201, dependencies=api)
     def create_run(body: NewRun) -> dict[str, Any]:
+        if demo:
+            raise HTTPException(403, "a demonstração não cria execuções: use a que já está na lista")
         try:
             run_dir = Runner.init(runs, body.slug, body.tema, CHAPTER_IDS[: body.chapters])
         except FileExistsError as exc:

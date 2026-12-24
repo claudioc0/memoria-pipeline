@@ -72,3 +72,32 @@ def test_persistence_roundtrip(state, tmp_path):
     assert again.status_of("roteiro") == Status.AWAITING_APPROVAL
     assert again.stages["roteiro"].note == "v1"
     assert again.order == state.order
+
+
+def test_readers_never_see_a_half_written_state(tmp_path):
+    """A API lê o estado enquanto o trabalho em segundo plano grava: a troca do arquivo tem de ser atômica."""
+    import threading
+
+    path = tmp_path / "state.yaml"
+    st = VideoState.new("demo", "Tema", topological_order(), chapters=["01", "02"])
+    st.save(path)
+    errors, stop = [], threading.Event()
+
+    def read():
+        while not stop.is_set():
+            try:
+                assert VideoState.load(path).slug == "demo"
+            except Exception as exc:  # noqa: BLE001
+                errors.append(repr(exc))
+
+    readers = [threading.Thread(target=read, daemon=True) for _ in range(2)]
+    for t in readers:
+        t.start()
+    try:
+        for _ in range(20):
+            st.save(path)
+    finally:  # se gravar falhar, os leitores param e o teste reprova em vez de travar
+        stop.set()
+        for t in readers:
+            t.join(10)
+    assert errors == [] and [p.name for p in tmp_path.iterdir()] == ["state.yaml"]

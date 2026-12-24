@@ -9,10 +9,15 @@ Regras:
 
 from __future__ import annotations
 
+import os
+import threading
+import time
+import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import yaml
 from pydantic import BaseModel, Field
@@ -122,6 +127,28 @@ class StageRecord(BaseModel):
             self.note = note
 
 
+T = TypeVar("T")
+# Versão em C do PyYAML quando disponível: ler o estado era a maior parte do tempo de cada passo do grafo.
+_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
+_FILE_LOCK = threading.Lock()  # leitura e troca do arquivo dentro do mesmo processo
+
+
+def _retry_locked(action: Callable[[], T]) -> T:
+    """No Windows, trocar um arquivo aberto por um leitor (ou abri-lo durante a troca) falha por um instante.
+
+    A trava resolve isso entre as threads da API; a repetição cobre outro processo (o CLI).
+    """
+    for wait in (0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.4):
+        try:
+            with _FILE_LOCK:
+                return action()
+        except PermissionError:
+            time.sleep(wait)
+    with _FILE_LOCK:
+        return action()
+
+
 class VideoState(BaseModel):
     """Estado persistido de um vídeo (`state.yaml` na pasta da execução)."""
 
@@ -221,14 +248,19 @@ class VideoState(BaseModel):
     # --- persistência -------------------------------------------------------------
     def save(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            yaml.safe_dump(self.model_dump(mode="json"), allow_unicode=True, sort_keys=False),
-            encoding="utf-8",
-        )
+        text = yaml.dump(self.model_dump(mode="json"), Dumper=_DUMPER, allow_unicode=True, sort_keys=False)
+        # Grava ao lado e troca de uma vez: quem lê (a API) nunca vê meio arquivo, e uma queda não corrompe o estado.
+        tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            tmp.write_text(text, encoding="utf-8")
+            _retry_locked(lambda: os.replace(tmp, path))
+        finally:
+            tmp.unlink(missing_ok=True)
 
     @classmethod
     def load(cls, path: Path) -> VideoState:
-        return cls.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+        text = _retry_locked(lambda: path.read_text(encoding="utf-8"))
+        return cls.model_validate(yaml.load(text, Loader=_LOADER))
 
 
 StageRecord.model_rebuild()

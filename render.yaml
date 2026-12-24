@@ -1,0 +1,11 @@
+# Demonstração pública no plano gratuito do Render (Blueprint). Nenhuma chave: o modo demo não chama modelo nem publica.
+services:
+  - type: web
+    name: memoria-pipeline-demo
+    runtime: docker
+    plan: free
+    healthCheckPath: /healthz
+    autoDeployTrigger: checksPass # só publica se o CI passar
+    envVars:
+      - key: MEMORIA_DEMO
+        value: "1"

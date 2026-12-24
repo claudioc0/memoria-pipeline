@@ -42,5 +42,14 @@ jobs:
           curl -fsS http://127.0.0.1:8000/healthz
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/api/runs)" = 401
           curl -fsS -H "Authorization: Bearer ci-token" http://127.0.0.1:8000/api/runs
+      # A mesma imagem no modo do Render: sem token, na porta de PORT, só com a execução de exemplo.
+      - run: |
+          docker run -d --name demo -p 10000:10000 -e PORT=10000 -e MEMORIA_DEMO=1 memoria-pipeline:ci
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:10000/healthz && break || sleep 1
+          done
+          curl -fsS http://127.0.0.1:10000/api/runs | grep viacao-exemplo
       - if: failure()
         run: docker logs api
+      - if: failure()
+        run: docker logs demo || true

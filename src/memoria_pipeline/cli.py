@@ -201,6 +201,8 @@ def cmd_serve(args: argparse.Namespace) -> int:
     except ImportError:
         print("faltam as dependências da API: pip install 'memoria-pipeline[api]'")
         return 1
+    if args.demo or os.environ.get("MEMORIA_DEMO") == "1":
+        return _serve_demo(args)
     token = token_from_env()
     if args.host not in ("127.0.0.1", "localhost", "::1") and not token:
         print("recusado: para escutar fora do endereço local defina MEMORIA_API_TOKEN")
@@ -223,6 +225,22 @@ def cmd_serve(args: argparse.Namespace) -> int:
         public_url=os.environ.get("MEMORIA_PUBLIC_URL"),
     )
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+    return 0
+
+
+def _serve_demo(args: argparse.Namespace) -> int:
+    """Endereço público sem token: por isso nada que use chave, custe ou publique pode estar ligado."""
+    import tempfile
+
+    import uvicorn
+
+    from .demo import DemoServer
+
+    if args.agents is not None or args.visual_review or args.youtube_live or args.meta_live or args.images:
+        print("recusado: --demo é aberto ao público e não combina com agentes reais, imagens ou publicação")
+        return 1
+    with tempfile.TemporaryDirectory(prefix="memoria-demo-", ignore_cleanup_errors=True) as root:
+        uvicorn.run(DemoServer(Path(root)), host=args.host, port=args.port, log_level="info")
     return 0
 
 
@@ -389,7 +407,12 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("serve", help="API HTTP e interface web dos portões (precisa do extra [api])")
     p.add_argument("--host", default="127.0.0.1")
-    p.add_argument("--port", type=int, default=8000)
+    p.add_argument("--port", type=int, default=int(os.environ.get("PORT") or 8000))
+    p.add_argument(
+        "--demo",
+        action="store_true",
+        help="demonstração pública: sem token, sem custo, uma sessão isolada por visitante (ou MEMORIA_DEMO=1)",
+    )
     p.add_argument("--stub", action="store_true", help="adaptadores de mentira (demonstração)")
     p.add_argument(
         "--agents", nargs="?", const="", default=None, metavar="PROVEDOR", help="liga os agentes de LLM"

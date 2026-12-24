@@ -53,6 +53,7 @@
 <header>
   <h1>memoria-pipeline</h1>
   <span class="dim">portões de aprovação</span>
+  <a id="repo" href="https://github.com/claudioc0/memoria-pipeline" style="color:var(--accent)" hidden>código</a>
   <span class="sp"></span>
   <input id="token" aria-label="Token da API" type="password" placeholder="token (se o servidor exigir)" style="width:220px" autocomplete="off">
 </header>
@@ -60,15 +61,18 @@
   <aside>
     <h2 style="margin-top:0">Execuções</h2>
     <div id="runs"></div>
-    <h2>Nova execução</h2>
     <form id="new">
+      <h2>Nova execução</h2>
       <input id="n-slug" aria-label="Slug da execução" placeholder="slug (ex.: viacao-exemplo)" required pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}" style="margin-bottom:6px">
       <input id="n-tema" aria-label="Tema do vídeo" placeholder="tema" required maxlength="300" style="margin-bottom:6px">
       <div class="row"><input id="n-ch" aria-label="Número de capítulos" type="number" min="1" max="30" value="7" style="width:70px"><span class="dim">capítulos</span><span style="flex:1"></span><button class="primary" type="submit">Criar</button></div>
     </form>
     <div id="side-msg" class="dim" style="margin-top:8px"></div>
   </aside>
-  <section id="view"><p class="dim">Escolha uma execução ou crie uma nova.</p></section>
+  <section>
+    <div id="demo" class="banner info" hidden><b>Demonstração.</b> A empresa é inventada e as respostas dos agentes são roteirizadas: nenhum modelo é chamado, nada é publicado e não há custo. Os tokens mostrados são estimativa. O grafo, os portões e os validadores são os reais. Em “Fatos e tese”, o primeiro rascunho cita um trecho inventado e o validador reprova: abra <i>fatos.validacao.json</i> para ver. Aprove ou rejeite à vontade: a sessão é só sua e some depois de um tempo parada.</div>
+    <div id="view"><p class="dim">Escolha uma execução ou crie uma nova.</p></div>
+  </section>
 </main>
 <script>
 "use strict";
@@ -116,6 +120,7 @@ async function refreshRuns() {
       r.slug, el("small", {}, runSummary(r)))));
     if (!rows.length) box.replaceChildren(el("p", { class: "dim" }, "Nenhuma execução ainda."));
     $("side-msg").textContent = "";
+    return rows;
   } catch (e) { $("side-msg").textContent = e.message; }
 }
 
@@ -223,8 +228,17 @@ async function render() {
   if (busy) timer = setTimeout(render, 1500);
 }
 
-refreshRuns();
-if (location.hash.length > 1) openRun(decodeURIComponent(location.hash.slice(1)));
+async function start() {
+  const info = await api("/api/info").catch(() => ({ demo: false }));
+  if (info.demo) {
+    for (const id of ["demo", "repo"]) $(id).hidden = false;
+    for (const id of ["new", "token"]) $(id).hidden = true;
+  }
+  const rows = await refreshRuns();  // na demonstração, esta chamada cria a sessão: as outras vêm depois
+  if (location.hash.length > 1) openRun(decodeURIComponent(location.hash.slice(1)));
+  else if (info.demo && rows && rows.length) openRun(rows[0].slug);
+}
+start();
 </script>
 </body>
 </html>

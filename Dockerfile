@@ -16,7 +16,7 @@ VOLUME /data
 RUN mkdir -p /data && chown app /data
 USER app
 EXPOSE 8000
-HEALTHCHECK --interval=30s --timeout=3s CMD python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz')"
-# Fora do endereço local o servidor exige MEMORIA_API_TOKEN. Modo padrão: demonstração (--stub, sem custo).
+HEALTHCHECK --interval=30s --timeout=3s CMD python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:' + __import__('os').environ.get('PORT', '8000') + '/healthz')"
+# Fora do endereço local o servidor exige MEMORIA_API_TOKEN, salvo na demonstração pública (MEMORIA_DEMO=1). Modo padrão: demonstração (--stub, sem custo).
 ENTRYPOINT ["python", "-m", "memoria_pipeline.cli", "--runs-dir", "/data/runs"]
 CMD ["serve", "--host", "0.0.0.0", "--stub"]
