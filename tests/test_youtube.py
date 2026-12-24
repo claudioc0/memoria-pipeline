@@ -213,3 +213,82 @@ def test_authorization_flow_uses_minimal_scope_and_offline_access():
     assert exchange_code("cid", "sec", "code", "http://127.0.0.1:1", ok) == "RT"
     with pytest.raises(YouTubeError):
         exchange_code("cid", "sec", "code", "http://127.0.0.1:1", lambda *a: Response(400, {}, b"{}"))
+
+
+# --- título: de onde vem -------------------------------------------------------------------------------------
+def _no_txt_title(v):
+    (v / "titulo.txt").unlink()
+
+
+def test_title_falls_back_to_the_legacy_video_yaml(tmp_path):
+    v = make_video(tmp_path)
+    _no_txt_title(v)
+    (v / "video.yaml").write_text(
+        "tema: X\nslug: demo\ntitulo: Por que a MARCA é VERMELHA?\n", encoding="utf-8"
+    )
+    pkg, problems = build_package(v, "demo")
+    assert problems == [] and pkg.title == "Por que a MARCA é VERMELHA?"
+    assert pkg.title_source == "video.yaml" and pkg.title_conflicts == []
+
+
+def test_title_from_a_hand_edited_yaml_that_needs_repair(tmp_path):
+    v = make_video(tmp_path)
+    _no_txt_title(v)
+    # dois-pontos sem aspas quebram o YAML: o reparo do importador legado também vale aqui
+    (v / "video.yaml").write_text(
+        "tema: X\nslug: demo\ntitulo: Viação: a empresa que SUMIU?\n", encoding="utf-8"
+    )
+    assert build_package(v, "demo")[0].title == "Viação: a empresa que SUMIU?"
+
+
+def test_title_from_the_imported_state_when_files_have_none(tmp_path):
+    v = make_video(tmp_path)
+    _no_txt_title(v)
+    pkg, problems = build_package(v, "demo", state_title="Título do estado")
+    assert problems == [] and pkg.title_source == "estado (video.yaml importado)"
+
+
+def test_precedence_and_conflicts_are_reported_not_hidden(tmp_path):
+    v = make_video(tmp_path, title="Título do roteiro")
+    (v / "video.yaml").write_text("titulo: Título antigo\n", encoding="utf-8")
+    pkg, _ = build_package(v, "demo", state_title="Título antigo")
+    assert pkg.title == "Título do roteiro" and pkg.title_source == "titulo.txt"
+    assert pkg.title_conflicts == [
+        "estado (video.yaml importado): Título antigo",
+        "video.yaml: Título antigo",
+    ]
+    (v / "publicacao").mkdir()
+    (v / "publicacao" / "metadados.json").write_text('{"titulo": "Título manual"}', encoding="utf-8")
+    assert build_package(v, "demo")[0].title == "Título manual"
+
+
+def test_checklist_shows_the_title_source_and_flags_divergence(tmp_path):
+    v = make_video(tmp_path, title="Título do roteiro")
+    (v / "video.yaml").write_text("titulo: Outro título\n", encoding="utf-8")
+    PacoteAdapter()(ctx(v, "publicacao"))
+    text = (v / "publicacao" / "checklist.md").read_text(encoding="utf-8")
+    assert "de titulo.txt" in text and "título divergente" in text and "Outro título" in text
+    assert (
+        json.loads((v / "publicacao" / "pacote.json").read_text(encoding="utf-8"))["titulo_origem"]
+        == "titulo.txt"
+    )
+
+
+def test_adapter_uses_the_title_in_the_state_snapshot(tmp_path):
+    from memoria_pipeline.state import VideoState
+
+    v = make_video(tmp_path)
+    _no_txt_title(v)
+    state = VideoState.new("demo", "Tema", ["publicacao"], titulo="Título do estado")
+    c = StageContext(BY_ID["publicacao"], None, "demo", v, state=state)
+    PacoteAdapter()(c)
+    assert (
+        json.loads((v / "publicacao" / "pacote.json").read_text(encoding="utf-8"))["snippet"]["title"]
+        == "Título do estado"
+    )
+
+
+def test_no_title_anywhere_is_still_a_blocking_problem(tmp_path):
+    v = make_video(tmp_path)
+    _no_txt_title(v)
+    assert any("título vazio" in p for p in build_package(v, "demo")[1])

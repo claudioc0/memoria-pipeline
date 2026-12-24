@@ -76,6 +76,8 @@ class Package:
     language: str = "pt-BR"
     synthetic: bool = True
     thumbnail: Path | None = None
+    title_source: str = ""  # de onde veio o título (ver `resolve_title`)
+    title_conflicts: list[str] = field(default_factory=list)  # outras fontes com título diferente
 
     def metadata(self) -> dict[str, Any]:
         return {
@@ -100,6 +102,40 @@ def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8-sig").strip() if path.is_file() else ""
 
 
+def _yaml_title(video_dir: Path) -> str:
+    path = video_dir / "video.yaml"
+    if not path.is_file():
+        return ""
+    from .legacy import load_legacy_yaml
+
+    try:
+        return str(load_legacy_yaml(path).get("titulo") or "").strip()
+    except (OSError, ValueError, TypeError):
+        return ""
+
+
+def resolve_title(
+    video_dir: Path, meta: dict[str, Any], state_title: str | None = None
+) -> tuple[str, str, list[str]]:
+    """(título, fonte, conflitos). Ordem: metadados.json > titulo.txt > estado importado > video.yaml.
+
+    `titulo.txt` é o que o agente de roteiro escreve; `video.yaml` é o título do fluxo antigo. Se mais de uma fonte
+    existir e divergir, vence a primeira da ordem e as outras voltam como conflitos, para o portão mostrar.
+    """
+    candidates = [
+        ("publicacao/metadados.json", str(meta.get("titulo") or "").strip()),
+        ("titulo.txt", _read(video_dir / "titulo.txt")),
+        ("estado (video.yaml importado)", (state_title or "").strip()),
+        ("video.yaml", _yaml_title(video_dir)),
+    ]
+    found = [(src, val) for src, val in candidates if val]
+    if not found:
+        return "", "", []
+    source, title = found[0]
+    conflicts = [f"{src}: {val}" for src, val in found[1:] if val != title]
+    return title, source, conflicts
+
+
 def _find_thumbnail(video_dir: Path, meta: dict[str, Any], problems: list[str]) -> Path | None:
     if meta.get("thumbnail"):
         thumb = (video_dir / meta["thumbnail"]).resolve()
@@ -117,7 +153,7 @@ def _find_thumbnail(video_dir: Path, meta: dict[str, Any], problems: list[str]) 
 
 def _check_text(package: Package, problems: list[str]) -> None:
     if not package.title:
-        problems.append("título vazio (titulo.txt)")
+        problems.append("título vazio (titulo.txt, video.yaml ou metadados.json)")
     if len(package.title) > MAX_TITLE:
         problems.append(f"título com {len(package.title)} caracteres (máximo {MAX_TITLE})")
     if not package.description:
@@ -130,7 +166,7 @@ def _check_text(package: Package, problems: list[str]) -> None:
         problems.append(f"tags passam de {MAX_TAGS_CHARS} caracteres")
 
 
-def build_package(video_dir: Path, slug: str) -> tuple[Package, list[str]]:
+def build_package(video_dir: Path, slug: str, state_title: str | None = None) -> tuple[Package, list[str]]:
     """Reúne o que o YouTube pede e lista tudo que impede o envio. Não toca na rede."""
     problems: list[str] = []
     meta_file = video_dir / "publicacao" / "metadados.json"
@@ -143,10 +179,13 @@ def build_package(video_dir: Path, slug: str) -> tuple[Package, list[str]]:
         problems.append("nenhuma miniatura (thumbnail/*.png ou final/*thumbnail*.png)")
     elif thumb is not None and thumb.stat().st_size > MAX_THUMB_BYTES:
         problems.append(f"miniatura com {thumb.stat().st_size} bytes (máximo {MAX_THUMB_BYTES})")
+    title, title_source, title_conflicts = resolve_title(video_dir, meta, state_title)
     package = Package(
         slug=slug,
         video=video,
-        title=_read(video_dir / "titulo.txt"),
+        title=title,
+        title_source=title_source,
+        title_conflicts=title_conflicts,
         description=_read(video_dir / "final" / "descricao.md"),
         tags=list(meta.get("tags", [])),
         category_id=str(meta.get("categoryId", "24")),

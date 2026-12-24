@@ -21,6 +21,10 @@ def _write_json(path: Path, data: dict) -> None:
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _state_title(ctx: StageContext) -> str | None:
+    return ctx.state.titulo if ctx.state else None
+
+
 def _rel(video_dir: Path, path: Path | None) -> str | None:
     return path.relative_to(video_dir).as_posix() if path else None
 
@@ -29,7 +33,7 @@ class PacoteAdapter:
     """Monta e valida o pacote. Falha (com a lista de problemas) em vez de levar lixo ao portão."""
 
     def __call__(self, ctx: StageContext) -> StageResult:
-        package, problems = build_package(ctx.video_dir, ctx.slug)
+        package, problems = build_package(ctx.video_dir, ctx.slug, _state_title(ctx))
         if problems:
             raise RuntimeError("pacote de publicação com problemas: " + "; ".join(problems))
         data = {
@@ -37,17 +41,19 @@ class PacoteAdapter:
             "video": _rel(ctx.video_dir, package.video),
             "thumbnail": _rel(ctx.video_dir, package.thumbnail),
             "privacidade": "private",
+            "titulo_origem": package.title_source,
             **package.metadata(),
         }
         _write_json(ctx.video_dir / OUT_DIR / "pacote.json", data)
         checklist = (
             "# Checklist de publicação\n\n"
-            f"- [x] Título ({len(package.title)}/100): {package.title}\n"
+            f"- [x] Título ({len(package.title)}/100, de {package.title_source}): {package.title}\n"
             f"- [x] Descrição ({len(package.description.encode('utf-8'))}/5000 bytes)\n"
             f"- [x] Vídeo: {data['video']}\n- [x] Miniatura: {data['thumbnail']}\n"
             f"- [x] Declara conteúdo sintético: {package.synthetic}\n"
-            "- [ ] Aprovar este portão = autorizar o envio **privado** ao YouTube.\n"
-            "- [ ] Depois: rever no Studio e tornar público manualmente.\n"
+            + "".join(f"- [ ] **Atenção, título divergente** em {c}\n" for c in package.title_conflicts)
+            + "- [ ] Aprovar este portão = autorizar o envio **privado** ao YouTube.\n"
+            + "- [ ] Depois: rever no Studio e tornar público manualmente.\n"
         )
         (ctx.video_dir / OUT_DIR / "checklist.md").write_text(checklist, encoding="utf-8")
         return StageResult(
@@ -63,7 +69,7 @@ class YouTubeAdapter:
     def __call__(self, ctx: StageContext) -> StageResult:
         out = ctx.video_dir / OUT_DIR / "youtube.json"
         done = json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
-        package, problems = build_package(ctx.video_dir, ctx.slug)
+        package, problems = build_package(ctx.video_dir, ctx.slug, _state_title(ctx))
         if problems:
             raise RuntimeError("; ".join(problems))
         if self.client is None:

@@ -145,6 +145,12 @@ miniatura até 2 MB, e erro explícito se houver várias miniaturas sem escolha 
 portão autoriza o envio. **`youtube`** envia pela Data API v3 (envio retomável em blocos de 8 MiB, que continua de onde
 parou se a conexão cair) e define a miniatura.
 
+O **título** vem, nesta ordem, de `publicacao/metadados.json` (`titulo`), `titulo.txt` (o que o agente de roteiro
+escreve), do estado importado de um `video.yaml` antigo, ou do próprio `video.yaml` (lido com o mesmo reparo do
+importador, porque esses arquivos foram escritos à mão). A checklist do portão mostra de onde veio e **avisa se outra
+fonte tem um título diferente**, em vez de escolher em silêncio. Conferido, só leitura, no vídeo real mais recente do
+canal: o título saiu do `video.yaml`, e o único impedimento que sobrou foi o legítimo (duas miniaturas, escolha humana).
+
 Limites de desenho, de propósito: o envio é **sempre privado** (não existe opção de publicar; tornar público é decisão
 humana no Studio); declara `containsSyntheticMedia`, porque a produção usa voz e imagens geradas; o padrão é
 **simulação** (grava em `publicacao/youtube.json` o que enviaria); credenciais só do ambiente, escopo mínimo
