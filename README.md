@@ -188,6 +188,33 @@ memoria-pipeline approve meu-video --meta-live     # publica de verdade; sem a f
 > (`upload_type=resumable`, `rupload.facebook.com`) seguem a documentação que conheço; confira a versão da API
 > (`META_GRAPH_VERSION`, padrão `v23.0`) antes do primeiro uso. Facebook Reels e Stories ficaram de fora.
 
+## Imagens por API
+
+`ImageProvider` é uma interface de uma função (`generate(prompt, proporção) → bytes + custo`), como o `LLMProvider`.
+Há dois provedores: `fake` (cor sólida derivada do prompt; demonstração e testes) e `gemini` (REST, sem SDK; o modelo
+é obrigatório em `GEMINI_IMAGE_MODEL`, sem id chutado, e a chave só vai no cabeçalho). O estágio **`imagens`** lê
+`imagens/prompts.md` (um bloco `### id · illustration · 16:9` por imagem), gera, e escreve `imagens/manifest.json` no
+mesmo formato que o agente de cenas já lê, com a origem marcada (`ia`, modelo, hash do prompt).
+
+Como cada imagem custa e a IA erra letras:
+
+- prompt que pede texto, logotipo ou legenda é barrado **antes de gastar**;
+- há **teto de imagens por execução** (40 por padrão): passou, o estágio para sem chamar a API;
+- o manifesto é gravado a cada imagem, então uma falha no meio não perde nem recobra o que já foi gerado; prompt
+  editado ou id citado numa nota de rejeição é refeito, o resto não;
+- recusa do filtro de segurança de uma imagem não derruba as outras;
+- o estágio tem **portão humano**: ninguém segue com imagem que não viu.
+
+```bash
+memoria-pipeline run meu-video --images fake      # demonstração, sem custo
+GEMINI_IMAGE_MODEL=... memoria-pipeline run meu-video --images gemini   # cobra; GEMINI_IMAGE_USD_PER_MTOK_OUT opcional p/ custo em US$
+```
+
+> Testado com transporte simulado (formato do pedido e da resposta, tentativas, bloqueios, custo). **Nunca gerou uma
+> imagem de verdade** neste repositório, e o formato do pedido (`responseModalities`, `imageConfig.aspectRatio`) segue a
+> documentação como a conheço. Figurinhas (fundo transparente) ficam **pendentes**: o recorte de fundo é um passo à
+> parte e não está implementado aqui.
+
 ## Resultados medidos
 
 **Avaliação por mutação** (`memoria-pipeline eval`, roda no CI sem chave): 21 falhas do tipo que um modelo comete são
@@ -223,7 +250,7 @@ Por isso **não há aqui taxa de aprovação nem comparação com o fluxo manual
   nota, mas ainda não há volume.
 - **Qualidade narrativa:** os validadores garantem fidelidade aos fatos, não que o roteiro seja bom. Os roteiros
   gerados saem secos; isso é avaliação humana, não código.
-- **Provedor Gemini** sem teste real; **narração, imagens e trilha** continuam passos manuais ou do pipeline
+- **Provedor Gemini** sem teste real; **narração e trilha** continuam passos manuais ou do pipeline
   original (privado). Serviços de terceiros acionados por automação de navegador ficam fora do repositório.
 - **Demonstração em vídeo:** não gravada. O substituto é `examples/offline_demo.py`, reproduzível por qualquer pessoa.
 
@@ -241,6 +268,7 @@ Por isso **não há aqui taxa de aprovação nem comparação com o fluxo manual
 | [`api.py`](src/memoria_pipeline/api.py), [`web/`](src/memoria_pipeline/web) | API HTTP, trabalhos em segundo plano, interface web dos portões |
 | [`youtube.py`](src/memoria_pipeline/youtube.py), [`publish.py`](src/memoria_pipeline/publish.py) | Pacote de publicação, envio retomável e miniatura no YouTube (sempre privado) |
 | [`meta.py`](src/memoria_pipeline/meta.py), [`divulgacao.py`](src/memoria_pipeline/divulgacao.py) | Reels no Instagram pela Graph API (portão antes, simulação por padrão) |
+| [`images.py`](src/memoria_pipeline/images.py), [`imagens.py`](src/memoria_pipeline/imagens.py) | `ImageProvider` (Gemini, fake) e estágio de imagens com teto de custo e retomada |
 | [`webhook.py`](src/memoria_pipeline/webhook.py), [`integrations/n8n/`](integrations/n8n) | Aviso de saída assinado e fluxos do n8n |
 | [`evals.py`](src/memoria_pipeline/evals.py), [`metrics.py`](src/memoria_pipeline/metrics.py) | Avaliação por mutação e métricas por execução |
 | [`docs/`](docs) | Estágios, plano, fronteira de publicação, manifesto de extração |

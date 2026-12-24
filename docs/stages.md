@@ -13,7 +13,7 @@ flowchart LR
   narracao["Narração"]
   narracao_qa{{"Revisão da narração"}}
   imagens_prompts["Prompts de imagem"]
-  imagens["Imagens"]
+  imagens{{"Imagens"}}
   trilha["Trilha"]
   cenas["Cenas do capítulo"]
   montagem["Composição e checagem"]
@@ -65,7 +65,7 @@ Losango duplo = termina em portão de aprovação humana.
 | `narracao` | provedor |  |  | 2 | `narracao.py`, `tts.py` |  |
 | `narracao_qa` | código | sim |  | 2 | `limpar_estouros.py`, `revisar_cortes.py`, `entonacao.py`, `enxugar_narracao.py` |  |
 | `imagens_prompts` | agente |  |  | 3 |  | sem texto e sem logo nos prompts; figurinhas no bloco do seu capítulo |
-| `imagens` | provedor |  |  | 2 | `imagens_gemini.py`, `gemini_robo.py`, `figurinha_png.py`, `figurinha_limpar.py`, `fotos_commons.py`, `stock.py` |  |
+| `imagens` | provedor | sim |  | 2 | `imagens_gemini.py`, `gemini_robo.py`, `figurinha_png.py`, `figurinha_limpar.py`, `fotos_commons.py`, `stock.py` |  |
 | `trilha` | código |  |  | 2 | `trilha_auto.py`, `acervo_musica.py`, `nivelar_trilha.py`, `estender_trilha.py` |  |
 | `cenas` | agente |  | sim | 3 |  | schema da spec de cenas; palavra-chave no instante em que é dita; nenhuma cena sem movimento; texto dentro do quadro |
 | `montagem` | código |  | sim | 4 | `novo_capitulo.py`, `cenas_arquivo.py`, `retimar_capitulo.py`, `storyboard.py` |  |
@@ -89,7 +89,7 @@ Losango duplo = termina em portão de aprovação humana.
 - **roteiro**: Gate duplo: título e roteiro.
 - **narracao**: Cota diária do provedor: retomada pelo cache.
 - **narracao_qa**: Detecta estouro, fim cortado, tom de pergunta; o humano ouve antes da montagem.
-- **imagens**: Versão pública: API de imagem. O robô de navegador fica como adaptador privado.
+- **imagens**: API de imagem (ImageProvider). Portão humano: a geração custa e a IA erra. O robô de navegador fica privado.
 - **cenas**: Spec declarativa validada; o compilador gera a composição HyperFrames (hoje: gerar_cenas.py à mão).
 - **montagem**: Compila a spec e roda `hyperframes check` + snapshots; o crítico visual lê a folha de contato.
 - **critico**: Nota por cena; até 3 rodadas de correção antes de chamar o humano.

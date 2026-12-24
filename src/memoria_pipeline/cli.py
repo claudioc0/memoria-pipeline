@@ -25,6 +25,7 @@ def registry_from_options(
     visual_review: bool = False,
     youtube_live: bool = False,
     meta_live: bool = False,
+    images: str | None = None,
 ) -> Registry:
     """Adaptadores conforme as opções. `agents` None = sem LLM; "" = provedor padrão; "anthropic"/"gemini"."""
     if stub:
@@ -42,6 +43,11 @@ def registry_from_options(
     from .publish import publish_registry
 
     registry.update(publish_registry(youtube_live))  # sem --youtube-live só simula o envio
+    if images:  # geração de imagem custa: só quando pedida (--images fake|gemini)
+        from .imagens import images_registry
+        from .images import provider_from_name
+
+        registry.update(images_registry(provider_from_name(images)))
     registry.update(divulgacao_registry(meta_live))  # sem --meta-live só simula (o Instagram publica na hora)
     return registry
 
@@ -53,6 +59,7 @@ def _registry(args: argparse.Namespace) -> Registry:
         getattr(args, "visual_review", False),
         getattr(args, "youtube_live", False),
         getattr(args, "meta_live", False),
+        getattr(args, "images", None),
     )
 
 
@@ -195,7 +202,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
     app = create_app(
         runs,
         lambda: registry_from_options(
-            args.stub, args.agents, args.visual_review, args.youtube_live, args.meta_live
+            args.stub, args.agents, args.visual_review, args.youtube_live, args.meta_live, args.images
         ),
         token=token,
         notifier=notifier_from_env(),
@@ -310,6 +317,12 @@ def main(argv: list[str] | None = None) -> int:
                 help="envia de verdade ao YouTube (sempre PRIVADO; pede YOUTUBE_* no ambiente). Sem isto, simula",
             )
             p.add_argument(
+                "--images",
+                choices=("fake", "gemini"),
+                default=None,
+                help="gera as imagens por API (gemini cobra; fake é demonstração). Sem isto, o estágio é manual",
+            )
+            p.add_argument(
                 "--meta-live",
                 action="store_true",
                 help="publica de verdade no Instagram (NÃO há modo privado; pede META_* no ambiente). Sem isto, simula",
@@ -341,6 +354,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--visual-review", action="store_true")
     p.add_argument("--youtube-live", action="store_true", help="envio real ao YouTube (sempre privado)")
     p.add_argument("--meta-live", action="store_true", help="publicação real no Instagram (pública na hora)")
+    p.add_argument("--images", choices=("fake", "gemini"), default=None, help="gera as imagens por API")
     p.set_defaults(fn=cmd_serve)
 
     p = sub.add_parser("meta-check", help="confere token e conta do Instagram sem publicar nada")

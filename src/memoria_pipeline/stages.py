@@ -128,7 +128,8 @@ STAGES: tuple[StageSpec, ...] = (
         Kind.PROVIDER,
         needs=("imagens_prompts",),
         reads=("imagens/prompts.md",),
-        writes=("imagens/*.jpg", "imagens/*.png"),
+        writes=("imagens/*.jpg", "imagens/*.png", "imagens/manifest.json"),
+        gate=True,
         legacy=(
             "imagens_gemini.py",
             "gemini_robo.py",
@@ -138,7 +139,7 @@ STAGES: tuple[StageSpec, ...] = (
             "stock.py",
         ),
         phase=2,
-        note="Versão pública: API de imagem. O robô de navegador fica como adaptador privado.",
+        note="API de imagem (ImageProvider). Portão humano: a geração custa e a IA erra. O robô de navegador fica privado.",
     ),
     StageSpec(
         "trilha",
