@@ -37,7 +37,8 @@ def test_full_run_with_stubs_stops_at_every_gate(tmp_path):
     r = make_run(tmp_path, stub_registry())
     gates = drive(r)
     stages = [g[0] for g in gates]
-    assert stages[0] == "pauta" and stages[-1] == "publicacao"
+    assert stages[0] == "pauta" and stages[-1] == "divulgacao"
+    assert stages.index("publicacao") < stages.index("divulgacao")  # ambos os portões de publicação existem
     assert ("capitulo_gate", "01") in gates and ("capitulo_gate", "02") in gates
     st = r.state()
     assert all(st.is_complete(s) for s in st.order)

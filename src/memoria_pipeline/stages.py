@@ -277,6 +277,26 @@ STAGES: tuple[StageSpec, ...] = (
         phase=6,
         note="Sempre privado; tornar público é decisão humana no Studio. Sem credenciais, só simula.",
     ),
+    StageSpec(
+        "divulgacao",
+        "Divulgação (Reels)",
+        Kind.DETERMINISTIC,
+        needs=("short",),
+        reads=("shorts/*.mp4", "shorts/*.txt"),
+        writes=("divulgacao/reels.md",),
+        gate=True,
+        phase=6,
+        note="Valida Shorts e legendas. O Instagram publica na hora: aprovar autoriza publicar.",
+    ),
+    StageSpec(
+        "meta",
+        "Publicação no Instagram",
+        Kind.PROVIDER,
+        needs=("divulgacao",),
+        writes=("divulgacao/meta.json",),
+        phase=6,
+        note="Reels pela Graph API, só após o portão. Sem credenciais ou sem --meta-live, só simula.",
+    ),
 )
 
 BY_ID = {s.id: s for s in STAGES}

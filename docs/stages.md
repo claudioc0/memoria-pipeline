@@ -2,7 +2,7 @@
 
 Gerado por `docs/gerar_stages_md.py` a partir de [`stages.py`](../src/memoria_pipeline/stages.py).
 
-20 estágios: 9 agente, 6 código, 3 provedor, 1 manual hoje, 1 humano.
+22 estágios: 9 agente, 7 código, 4 provedor, 1 manual hoje, 1 humano.
 
 ```mermaid
 flowchart LR
@@ -26,6 +26,8 @@ flowchart LR
   short{{"Short"}}
   publicacao{{"Publicação"}}
   youtube["Envio ao YouTube (privado)"]
+  divulgacao{{"Divulgação (Reels)"}}
+  meta["Publicação no Instagram"]
   pauta --> dossie
   dossie --> fatos
   fatos --> roteiro
@@ -48,6 +50,8 @@ flowchart LR
   descricao --> publicacao
   miniaturas --> publicacao
   publicacao --> youtube
+  short --> divulgacao
+  divulgacao --> meta
 ```
 
 Losango duplo = termina em portão de aprovação humana.
@@ -74,6 +78,8 @@ Losango duplo = termina em portão de aprovação humana.
 | `short` | agente | sim |  | 3 |  |  |
 | `publicacao` | código | sim |  | 6 |  |  |
 | `youtube` | provedor |  |  | 6 |  |  |
+| `divulgacao` | código | sim |  | 6 |  |  |
+| `meta` | provedor |  |  | 6 |  |  |
 
 ## Notas
 
@@ -91,3 +97,5 @@ Losango duplo = termina em portão de aprovação humana.
 - **miniaturas**: Conceitos + render determinístico em HTML; teste de leitura a 168 px.
 - **publicacao**: Monta e valida o pacote (limites do YouTube). Aprovar autoriza o envio privado.
 - **youtube**: Sempre privado; tornar público é decisão humana no Studio. Sem credenciais, só simula.
+- **divulgacao**: Valida Shorts e legendas. O Instagram publica na hora: aprovar autoriza publicar.
+- **meta**: Reels pela Graph API, só após o portão. Sem credenciais ou sem --meta-live, só simula.

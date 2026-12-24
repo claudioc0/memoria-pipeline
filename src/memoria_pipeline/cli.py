@@ -20,7 +20,11 @@ from .state import VideoState
 
 
 def registry_from_options(
-    stub: bool, agents: str | None, visual_review: bool = False, youtube_live: bool = False
+    stub: bool,
+    agents: str | None,
+    visual_review: bool = False,
+    youtube_live: bool = False,
+    meta_live: bool = False,
 ) -> Registry:
     """Adaptadores conforme as opções. `agents` None = sem LLM; "" = provedor padrão; "anthropic"/"gemini"."""
     if stub:
@@ -34,9 +38,11 @@ def registry_from_options(
         from .llm import provider_from_env
 
         registry.update(agent_registry(provider_from_env(agents or None), visual_review))
+    from .divulgacao import divulgacao_registry
     from .publish import publish_registry
 
     registry.update(publish_registry(youtube_live))  # sem --youtube-live só simula o envio
+    registry.update(divulgacao_registry(meta_live))  # sem --meta-live só simula (o Instagram publica na hora)
     return registry
 
 
@@ -46,6 +52,7 @@ def _registry(args: argparse.Namespace) -> Registry:
         getattr(args, "agents", None),
         getattr(args, "visual_review", False),
         getattr(args, "youtube_live", False),
+        getattr(args, "meta_live", False),
     )
 
 
@@ -187,12 +194,30 @@ def cmd_serve(args: argparse.Namespace) -> int:
     runs.mkdir(parents=True, exist_ok=True)
     app = create_app(
         runs,
-        lambda: registry_from_options(args.stub, args.agents, args.visual_review, args.youtube_live),
+        lambda: registry_from_options(
+            args.stub, args.agents, args.visual_review, args.youtube_live, args.meta_live
+        ),
         token=token,
         notifier=notifier_from_env(),
         public_url=os.environ.get("MEMORIA_PUBLIC_URL"),
     )
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+    return 0
+
+
+def cmd_meta_check(args: argparse.Namespace) -> int:
+    from .meta import MetaClient, MetaCredentials, MetaError
+
+    creds = MetaCredentials.from_env()
+    if creds is None:
+        print("defina META_ACCESS_TOKEN e META_IG_USER_ID")
+        return 1
+    try:
+        info = MetaClient(creds).whoami()
+    except MetaError as exc:
+        print(f"falhou: {exc}")
+        return 1
+    print(f"ok: conta @{info.get('username', '?')} (id {info.get('id')}), Graph API {creds.version}")
     return 0
 
 
@@ -284,6 +309,11 @@ def main(argv: list[str] | None = None) -> int:
                 action="store_true",
                 help="envia de verdade ao YouTube (sempre PRIVADO; pede YOUTUBE_* no ambiente). Sem isto, simula",
             )
+            p.add_argument(
+                "--meta-live",
+                action="store_true",
+                help="publica de verdade no Instagram (NÃO há modo privado; pede META_* no ambiente). Sem isto, simula",
+            )
         if name in ("approve", "reject"):
             p.add_argument("--note", default="")
         p.set_defaults(fn=fn)
@@ -310,13 +340,17 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument("--visual-review", action="store_true")
     p.add_argument("--youtube-live", action="store_true", help="envio real ao YouTube (sempre privado)")
+    p.add_argument("--meta-live", action="store_true", help="publicação real no Instagram (pública na hora)")
     p.set_defaults(fn=cmd_serve)
+
+    p = sub.add_parser("meta-check", help="confere token e conta do Instagram sem publicar nada")
+    p.set_defaults(fn=cmd_meta_check)
 
     p = sub.add_parser("youtube-auth", help="obtém o refresh token do YouTube (abre o navegador; uma vez)")
     p.set_defaults(fn=cmd_youtube_auth)
 
     args = ap.parse_args(argv)
-    if args.cmd in ("status", "events", "report", "eval", "search"):
+    if args.cmd in ("status", "events", "report", "eval", "search", "meta-check", "youtube-auth"):
         args.stub = False
     return args.fn(args)
 

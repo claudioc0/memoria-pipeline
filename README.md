@@ -162,6 +162,32 @@ para não pedir um escopo maior; o `.srt` sobe pelo Studio.
 > Testado contra um servidor simulado no nível HTTP (queda no meio do envio, recusas, token revogado). **Nunca enviou
 > um vídeo de verdade**: isso depende de uma credencial do Google que só o dono do canal pode criar.
 
+## Divulgação no Instagram (Meta Graph API)
+
+Mesmo padrão da publicação no YouTube, com uma diferença que muda o desenho: **o Instagram não tem envio privado**,
+`media_publish` publica na hora. Por isso o estágio **`divulgacao`** valida os Shorts (`shorts/NN.mp4` + `shorts/NN.txt`
+com a legenda: até 2 200 caracteres e 30 hashtags) e abre um portão cujo texto avisa que aprovar é publicar; só depois
+roda o estágio **`meta`**. O padrão é **simulação**; a publicação real exige `--meta-live` e `META_ACCESS_TOKEN` e
+`META_IG_USER_ID` no ambiente.
+
+O Reel sobe pelo envio direto do Instagram (`rupload.facebook.com`), sem precisar hospedar o vídeo numa URL pública;
+a API processa e o pipeline espera `FINISHED` antes de publicar. O progresso (contêiner, arquivo enviado, mídia
+publicada) é gravado a cada passo em `divulgacao/meta.json`, então repetir o estágio nunca publica o mesmo Short duas
+vezes, e uma falha no envio do arquivo reaproveita o contêiner. O token vai em cabeçalho (nunca na URL ou no log) e o
+cliente se recusa a mandá-lo para um endereço de envio fora de `rupload.facebook.com`.
+
+```bash
+export META_ACCESS_TOKEN=... META_IG_USER_ID=...   # conta profissional + token com instagram_content_publish
+memoria-pipeline meta-check                        # confere token e conta sem publicar nada
+memoria-pipeline approve meu-video --meta-live     # publica de verdade; sem a flag, só simula
+```
+
+> Testado contra um servidor simulado da Graph API (contêiner, envio, espera, falha de envio com retomada, erro de
+> processamento, destino inesperado). **Nunca publicou de verdade**: exige um app Meta, uma conta profissional e a
+> permissão `instagram_content_publish` (revisão de app para uso fora do próprio perfil). Os campos do envio direto
+> (`upload_type=resumable`, `rupload.facebook.com`) seguem a documentação que conheço; confira a versão da API
+> (`META_GRAPH_VERSION`, padrão `v23.0`) antes do primeiro uso. Facebook Reels e Stories ficaram de fora.
+
 ## Resultados medidos
 
 **Avaliação por mutação** (`memoria-pipeline eval`, roda no CI sem chave): 21 falhas do tipo que um modelo comete são
@@ -205,7 +231,7 @@ Por isso **não há aqui taxa de aprovação nem comparação com o fluxo manual
 
 | | |
 |---|---|
-| [`stages.py`](src/memoria_pipeline/stages.py), [`graph.py`](src/memoria_pipeline/graph.py) | Grafo declarativo de 20 estágios → grafo LangGraph (nó por estágio e capítulo, `interrupt()` nos portões, laço de rejeição) |
+| [`stages.py`](src/memoria_pipeline/stages.py), [`graph.py`](src/memoria_pipeline/graph.py) | Grafo declarativo de 22 estágios → grafo LangGraph (nó por estágio e capítulo, `interrupt()` nos portões, laço de rejeição) |
 | [`state.py`](src/memoria_pipeline/state.py), [`runner.py`](src/memoria_pipeline/runner.py), [`events.py`](src/memoria_pipeline/events.py) | Estado por estágio e capítulo, retomada, custo, log de eventos |
 | [`agents/`](src/memoria_pipeline/agents) | Agentes de fatos, roteiro e cenas; adaptador de montagem com o laço do crítico |
 | [`validators.py`](src/memoria_pipeline/validators.py), [`numeros.py`](src/memoria_pipeline/numeros.py) | Validadores de fatos, roteiro e título; leitor de números falados em pt-BR |
@@ -214,6 +240,7 @@ Por isso **não há aqui taxa de aprovação nem comparação com o fluxo manual
 | [`rag.py`](src/memoria_pipeline/rag.py) | Divisão em trechos com deslocamentos, BM25, localização de citações |
 | [`api.py`](src/memoria_pipeline/api.py), [`web/`](src/memoria_pipeline/web) | API HTTP, trabalhos em segundo plano, interface web dos portões |
 | [`youtube.py`](src/memoria_pipeline/youtube.py), [`publish.py`](src/memoria_pipeline/publish.py) | Pacote de publicação, envio retomável e miniatura no YouTube (sempre privado) |
+| [`meta.py`](src/memoria_pipeline/meta.py), [`divulgacao.py`](src/memoria_pipeline/divulgacao.py) | Reels no Instagram pela Graph API (portão antes, simulação por padrão) |
 | [`webhook.py`](src/memoria_pipeline/webhook.py), [`integrations/n8n/`](integrations/n8n) | Aviso de saída assinado e fluxos do n8n |
 | [`evals.py`](src/memoria_pipeline/evals.py), [`metrics.py`](src/memoria_pipeline/metrics.py) | Avaliação por mutação e métricas por execução |
 | [`docs/`](docs) | Estágios, plano, fronteira de publicação, manifesto de extração |
