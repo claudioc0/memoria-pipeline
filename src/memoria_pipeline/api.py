@@ -16,7 +16,7 @@ import os
 import threading
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -31,6 +31,9 @@ from .state import Status, VideoState
 from .webhook import Notifier
 
 log = logging.getLogger(__name__)
+STATE_FILE = "state.yaml"
+MAX_CHAPTERS = 30
+CHAPTER_IDS = [f"{i:02d}" for i in range(1, MAX_CHAPTERS + 1)]
 WEB_DIR = Path(__file__).parent / "web"
 TEXT_SUFFIXES = {".md", ".txt", ".json", ".yaml", ".yml", ".html", ".css", ".js"}
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
@@ -40,7 +43,7 @@ MAX_TEXT_BYTES = 200_000
 class NewRun(BaseModel):
     slug: str
     tema: str = Field(min_length=1, max_length=300)
-    chapters: int = Field(default=7, ge=1, le=30)
+    chapters: int = Field(default=7, ge=1, le=MAX_CHAPTERS)
 
 
 class Decision(BaseModel):
@@ -77,7 +80,8 @@ class Jobs:
         def work() -> None:
             try:
                 result: dict[str, Any] = {"state": "done", "outcome": outcome_dict(fn())}
-            except Exception as exc:  # noqa: BLE001 - a falha vai para o cliente, não derruba o servidor
+            # a falha vai para o cliente; não derruba o servidor
+            except Exception as exc:  # noqa: BLE001
                 result = {"state": "error", "error": f"{type(exc).__name__}: {exc}"}
             with self._lock:
                 self._jobs[slug] = {"action": action, **result}
@@ -163,7 +167,7 @@ def create_app(
         if notifier is None:
             return
         run_dir = run_dir_for(runs, slug)
-        st = VideoState.load(run_dir / "state.yaml")
+        st = VideoState.load(run_dir / STATE_FILE)
         out = job.get("outcome") or {}
         kind = {"gate": "gate_opened", "finished": "run_finished", "failed": "run_failed"}.get(
             out.get("kind"), "job_error"
@@ -183,7 +187,8 @@ def create_app(
         try:
             notifier(payload)
             EventLog(run_dir / "events.jsonl").emit("webhook_sent", webhook_event=kind)
-        except Exception as exc:  # noqa: BLE001 - receptor fora do ar não pode derrubar o servidor
+        # receptor fora do ar não pode derrubar o servidor
+        except Exception as exc:  # noqa: BLE001
             EventLog(run_dir / "events.jsonl").emit("webhook_failed", webhook_event=kind, error=str(exc))
 
     jobs = Jobs(background, finished)
@@ -203,13 +208,13 @@ def create_app(
             run_dir = run_dir_for(runs, slug)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
-        if not (run_dir / "state.yaml").exists():
+        if not (run_dir / STATE_FILE).exists():
             raise HTTPException(404, f"execução não encontrada: {slug}")
         return run_dir
 
     def load(slug: str) -> tuple[Path, VideoState]:
         run_dir = locate_run(slug)
-        return run_dir, VideoState.load(run_dir / "state.yaml")
+        return run_dir, VideoState.load(run_dir / STATE_FILE)
 
     @app.exception_handler(ValueError)
     async def _bad_value(_: Request, exc: ValueError) -> JSONResponse:
@@ -228,7 +233,7 @@ def create_app(
     @app.get("/api/runs", dependencies=api)
     def list_runs() -> list[dict[str, Any]]:
         rows = []
-        for path in sorted(runs.glob("*/state.yaml")):
+        for path in sorted(runs.glob(f"*/{STATE_FILE}")):
             st = VideoState.load(path)
             gate = pending_gate(st, registry_factory())
             job = jobs.get(st.slug)
@@ -246,12 +251,10 @@ def create_app(
     @app.post("/api/runs", status_code=201, dependencies=api)
     def create_run(body: NewRun) -> dict[str, Any]:
         try:
-            run_dir = Runner.init(
-                runs, body.slug, body.tema, [f"{i:02d}" for i in range(1, body.chapters + 1)]
-            )
+            run_dir = Runner.init(runs, body.slug, body.tema, CHAPTER_IDS[: body.chapters])
         except FileExistsError as exc:
             raise HTTPException(409, str(exc)) from exc
-        return run_view(VideoState.load(run_dir / "state.yaml"), registry_factory())
+        return run_view(VideoState.load(run_dir / STATE_FILE), registry_factory())
 
     @app.get("/api/runs/{slug}", dependencies=api)
     def get_run(slug: str) -> dict[str, Any]:
@@ -294,12 +297,12 @@ def create_app(
         return decide(slug, False, body)
 
     @app.get("/api/runs/{slug}/events", dependencies=api)
-    def events(slug: str, limit: int = Query(200, ge=1, le=2000)) -> list[dict[str, Any]]:
+    def events(slug: str, limit: Annotated[int, Query(ge=1, le=2000)] = 200) -> list[dict[str, Any]]:
         run_dir = locate_run(slug)
         return EventLog(run_dir / "events.jsonl").read()[-limit:]
 
     @app.get("/api/runs/{slug}/files", dependencies=api)
-    def read_file(slug: str, path: str = Query(min_length=1, max_length=300)) -> Any:
+    def read_file(slug: str, path: Annotated[str, Query(min_length=1, max_length=300)]) -> Any:
         """Arquivo da pasta do vídeo (artefato de um portão). Só texto e imagens, sempre dentro de `video/`."""
         base = (locate_run(slug) / "video").resolve()
         target = (base / path).resolve()
@@ -320,7 +323,7 @@ def create_app(
     @app.get("/api/report", dependencies=api)
     def report() -> list[dict[str, Any]]:
         out = []
-        for path in sorted(runs.glob("*/state.yaml")):
+        for path in sorted(runs.glob(f"*/{STATE_FILE}")):
             m = video_metrics(path.parent)
             out.append(
                 {
