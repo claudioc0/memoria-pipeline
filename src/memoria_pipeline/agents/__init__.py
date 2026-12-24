@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from ..adapters import Registry
 from ..critic import VisualCritic
+from ..embeddings import RetrieverFactory
 from ..llm import LLMProvider
+from ..rag import BM25
 from .cenas import (
     CenasAgent,
     MontagemAdapter,
@@ -17,10 +19,13 @@ from .imagens_prompts import ImagePromptsAgent, ImagePromptsFailed
 from .roteiro import RoteiroAgent, ValidationFailed
 
 
-def agent_registry(provider: LLMProvider, visual_review: bool = False) -> Registry:
+def agent_registry(
+    provider: LLMProvider, visual_review: bool = False, retriever: RetrieverFactory = BM25
+) -> Registry:
     """Adaptadores dos estágios de agente já implementados.
 
     `visual_review=True` liga o crítico visual na montagem (renderiza quadros e custa chamadas com imagem).
+    `retriever` é o recuperador do agente de fatos em dossiês longos.
     """
     cenas = CenasAgent(provider)
     montagem = (
@@ -29,7 +34,7 @@ def agent_registry(provider: LLMProvider, visual_review: bool = False) -> Regist
         else MontagemAdapter()
     )
     return {
-        "fatos": FatosAgent(provider),
+        "fatos": FatosAgent(provider, retriever=retriever),
         "imagens_prompts": ImagePromptsAgent(provider),
         "roteiro": RoteiroAgent(provider),
         "cenas": cenas,

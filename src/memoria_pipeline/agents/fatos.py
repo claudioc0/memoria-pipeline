@@ -81,11 +81,11 @@ class FatosAgent:
         resp = self.provider.complete(LLMRequest(consultas_prompt(), user, max_tokens=4000, effort="low"))
         cost.add(resp.cost())
         queries = list(dict.fromkeys(parse_queries(resp.text) + [h for h in headings if len(h.split()) >= 2]))
+        found = [index.search(q, self.top_k) for q in queries]
         picked: dict[str, Chunk] = {}
         size = 0
         for rank in range(self.top_k):  # rodadas: o 1º de cada consulta entra antes do 2º de qualquer uma
-            for q in queries:
-                hits = index.search(q, self.top_k)
+            for hits in found:
                 if rank < len(hits) and hits[rank].chunk.id not in picked:
                     c = hits[rank].chunk
                     if size + len(c.text) > self.context_chars:
@@ -93,7 +93,7 @@ class FatosAgent:
                     picked[c.id] = c
                     size += len(c.text)
         ordered = sorted(picked.values(), key=lambda c: c.start)
-        return chunks, ordered, queries
+        return chunks, ordered, queries, getattr(index, "name", type(index).__name__)
 
     @staticmethod
     def _context(dossie: str, retrieved: list[Chunk] | None) -> str:
@@ -142,9 +142,9 @@ class FatosAgent:
         retrieved: list[Chunk] | None = None
         if self._use_rag(dossie):
             tema = ctx.state.tema if getattr(ctx, "state", None) else ctx.slug
-            chunks, retrieved, queries = self._retrieve(dossie, tema, ctx.feedback, cost)
+            chunks, retrieved, queries, method = self._retrieve(dossie, tema, ctx.feedback, cost)
             rag_report = {
-                "modo": "rag-bm25",
+                "modo": f"rag-{method}",
                 "caracteres_dossie": len(dossie),
                 "caracteres_contexto": sum(len(c.text) for c in retrieved),
                 "trechos_total": len(chunks),

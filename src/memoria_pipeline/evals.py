@@ -15,6 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from .agents.imagens_prompts import validate_prompts
+from .embeddings import RetrieverFactory
 from .rag import BM25, Chunk, Retriever, chunk_text
 from .scenes import Asset, Timing, Word, parse_spec, validate_scenes
 from .validators import (
@@ -350,7 +351,8 @@ class _FirstChunks:
         return [Hit(c, 0.0) for c in self.chunks[:k]]
 
 
-def rag_eval(companies: int = 12, seed: int = 7) -> dict:
+def rag_eval(companies: int = 12, seed: int = 7, extra: dict[str, RetrieverFactory] | None = None) -> dict:
+    """`extra`: outros recuperadores a medir nas mesmas perguntas (só informativo, não entra no piso)."""
     text, queries = rag_corpus(companies, seed)
     chunks = chunk_text(text, target=350, overlap=80)
     missing = [q.gold for q in queries if not any(q.gold in c.text for c in chunks)]
@@ -361,6 +363,7 @@ def rag_eval(companies: int = 12, seed: int = 7) -> dict:
         "trechos": len(chunks),
         "bm25": rag_metrics(BM25(chunks), chunks, queries),
         "sem_recuperacao": rag_metrics(_FirstChunks(chunks), chunks, queries),
+        "extra": {name: rag_metrics(make(chunks), chunks, queries) for name, make in (extra or {}).items()},
     }
 
 
@@ -412,18 +415,24 @@ class EvalReport:
             b, base = self.rag["bm25"], self.rag["sem_recuperacao"]
             lines += [
                 "",
-                f"## Recuperação (BM25) — {self.rag['perguntas']} perguntas, {self.rag['trechos']} trechos",
+                f"## Recuperação — {self.rag['perguntas']} perguntas, {self.rag['trechos']} trechos",
                 "",
                 "| método | recall@1 | recall@3 | recall@5 | MRR |",
                 "|---|---|---|---|---|",
                 f"| BM25 | {b['recall@1']:.2f} | {b['recall@3']:.2f} | {b['recall@5']:.2f} | {b['mrr']:.2f} |",
+                *(
+                    f"| {n} | {m['recall@1']:.2f} | {m['recall@3']:.2f} | {m['recall@5']:.2f} | {m['mrr']:.2f} |"
+                    for n, m in self.rag.get("extra", {}).items()
+                ),
                 "| sem recuperação (primeiros trechos) "
                 + f"| {base['recall@1']:.2f} | {base['recall@3']:.2f} | {base['recall@5']:.2f} | {base['mrr']:.2f} |",
             ]
         return "\n".join(lines)
 
 
-def run_eval(mutations: tuple[Mutation, ...] = MUTATIONS) -> EvalReport:
+def run_eval(
+    mutations: tuple[Mutation, ...] = MUTATIONS, retrievers: dict[str, RetrieverFactory] | None = None
+) -> EvalReport:
     clean = [f"{s}/{i.line()}" for s, i in run_validators(Case())]
     results = []
     for m in mutations:
@@ -441,4 +450,4 @@ def run_eval(mutations: tuple[Mutation, ...] = MUTATIONS) -> EvalReport:
                 "erros": [f"{s}/{i.code}" for s, i in found],
             }
         )
-    return EvalReport(clean, results, rag_eval())
+    return EvalReport(clean, results, rag_eval(extra=retrievers))

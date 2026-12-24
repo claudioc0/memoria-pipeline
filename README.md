@@ -66,7 +66,8 @@ memoria-pipeline run meu-video --agents anthropic --visual-review   # liga o cr�
 # 4. Medição
 memoria-pipeline report    # custo, tempo, aprovação por portão, 1ª tentativa dos agentes
 memoria-pipeline eval      # avaliação por mutação dos validadores e da recuperação (offline)
-memoria-pipeline search roteiros/ "greve da empresa X"   # busca BM25 em arquivos .md
+memoria-pipeline search roteiros/ "greve da empresa X"   # busca em arquivos .md
+memoria-pipeline search roteiros/ "quem ficou com a empresa" --retriever hibrido   # extra [embeddings]
 ```
 
 Cada comando é um processo novo: o estado fica em `runs/<slug>/state.yaml` e a posição no grafo num checkpoint
@@ -80,8 +81,18 @@ de planejamento gera de 12 a 20 consultas, somadas aos títulos do dossiê; um *
 com acento e radical leve para o português) recupera os trechos, que entram no prompt com marcadores `[C007 · seção]`.
 O validador não muda: o trecho literal continua sendo conferido contra o dossiê completo, então a recuperação não
 afrouxa a checagem de fidelidade. Cada fato sai com sua origem em `fatos.fontes.json` (trecho, posição e se foi
-recuperado). `Retriever` é uma interface de uma função: um recuperador por embeddings entra atrás dela e se compara
-com as mesmas métricas.
+recuperado).
+
+`Retriever` é uma interface de uma função, com três implementações escolhidas por `--retriever`:
+
+- `bm25` (padrão): sem dependências, casa palavras.
+- `embeddings`: modelo multilíngue aberto rodando **na CPU, sem chave e sem enviar o dossiê a terceiros** (extra
+  `[embeddings]`, cerca de 220 MB baixados na primeira vez). O modelo lê só 128 tokens, então cada trecho é dividido em
+  janelas curtas e vale a melhor.
+- `hibrido`: funde as duas listas pela posição (reciprocal rank fusion).
+
+O padrão é BM25 porque, nas consultas que o agente escreve, ele cobriu mais fatos
+([medição](#resultados-medidos)); os outros servem para perguntas com palavras diferentes das do texto.
 
 ## API e interface web
 
@@ -256,6 +267,27 @@ detectar regressão. Num dossiê real (54 mil caracteres, 30 fatos, a pergunta �
 @3 e @5 foram 0,70, 0,93 e 1,00; esse número é otimista, porque a afirmação foi escrita pelo modelo a partir do trecho
 e compartilha vocabulário com ele.
 
+**BM25 × embeddings × híbrido.** No conjunto sintético (`memoria-pipeline eval --semantic`):
+
+| método | recall@1 | recall@3 | recall@5 | MRR |
+|---|---|---|---|---|
+| BM25 | 0,38 | 0,97 | 1,00 | 0,65 |
+| embeddings | 0,72 | 0,98 | 0,98 | 0,85 |
+| híbrido | 0,57 | 1,00 | 1,00 | 0,78 |
+
+No dossiê real (92 trechos), o resultado depende de como a pergunta é escrita:
+
+| método | recall@5, pergunta leiga (39) | recall@5, a própria afirmação (39) | fatos cobertos pelas consultas do agente (37) |
+|---|---|---|---|
+| BM25 | 0,13 | 1,00 | **27** |
+| embeddings | **0,49** | 0,95 | 17 |
+| híbrido | 0,38 | 1,00 | 23 |
+
+A última coluna é a que decide o padrão do pipeline: usa as 19 consultas que o agente gerou numa execução real, quatro
+trechos por consulta, e conta os fatos de outra execução (dossiê inteiro) cujo trecho literal chegou ao prompt. Limites:
+um só dossiê; as perguntas leigas foram escritas de propósito sem as palavras do texto; e só conta o trecho exato da
+citação, então o mesmo fato dito em outro ponto vale como erro. O dossiê é privado, por isso só os agregados estão aqui.
+
 **Execuções reais** (Claude Opus 5.5, dossiê e capítulo reais de um vídeo do canal, uma execução cada, sem repetição):
 
 | Estágio | Tentativas até passar nos validadores | Custo |
@@ -291,6 +323,7 @@ Por isso **não há aqui taxa de aprovação nem comparação com o fluxo manual
 | [`scenes.py`](src/memoria_pipeline/scenes.py), [`layout.py`](src/memoria_pipeline/layout.py), [`compiler.py`](src/memoria_pipeline/compiler.py) | Spec de cenas, layout determinístico, compilador para HyperFrames |
 | [`critic.py`](src/memoria_pipeline/critic.py) | Crítico visual: checagens por código e parecer do modelo |
 | [`rag.py`](src/memoria_pipeline/rag.py) | Divisão em trechos com deslocamentos, BM25, localização de citações |
+| [`embeddings.py`](src/memoria_pipeline/embeddings.py) | Recuperação semântica local e híbrida (extra opcional) |
 | [`api.py`](src/memoria_pipeline/api.py), [`web/`](src/memoria_pipeline/web) | API HTTP, trabalhos em segundo plano, interface web dos portões |
 | [`youtube.py`](src/memoria_pipeline/youtube.py), [`publish.py`](src/memoria_pipeline/publish.py) | Pacote de publicação, envio retomável e miniatura no YouTube (sempre privado) |
 | [`meta.py`](src/memoria_pipeline/meta.py), [`divulgacao.py`](src/memoria_pipeline/divulgacao.py) | Reels no Instagram pela Graph API (portão antes, simulação por padrão) |

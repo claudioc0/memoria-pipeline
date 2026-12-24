@@ -1,7 +1,7 @@
 """Recuperação (RAG) sem dependências: divisão em trechos, BM25 e localização de citações.
 
-`Retriever` é uma interface de uma função: BM25 é a implementação de base, determinística e sem custo; um
-recuperador por embeddings entra atrás da mesma interface e se compara com as mesmas métricas (`evals.py`).
+`Retriever` é uma interface de uma função: BM25 é a implementação de base, determinística e sem custo; os
+recuperadores semântico e híbrido (`embeddings.py`) entram atrás da mesma interface e usam as mesmas métricas.
 Cada trecho guarda os deslocamentos no texto original, o que permite apontar de qual trecho veio uma citação.
 """
 
@@ -199,6 +199,8 @@ class Retriever(Protocol):
 
 class BM25:
     """BM25 Okapi (k1=1,5, b=0,75) sobre os trechos; título da seção entra no texto indexado."""
+
+    name = "bm25"
 
     def __init__(self, chunks: list[Chunk], k1: float = 1.5, b: float = 0.75):
         self.chunks, self.k1, self.b = chunks, k1, b

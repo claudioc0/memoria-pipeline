@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 from .adapters import Registry, legacy_registry, stub_registry
+from .embeddings import RETRIEVERS, EmbeddingsUnavailable, retriever_factory
 from .events import EventLog
 from .legacy import import_video_yaml
 from .runner import Outcome, Runner, run_dir_for
@@ -26,6 +27,7 @@ def registry_from_options(
     youtube_live: bool = False,
     meta_live: bool = False,
     images: str | None = None,
+    retriever: str = "bm25",
 ) -> Registry:
     """Adaptadores conforme as opções. `agents` None = sem LLM; "" = provedor padrão; "anthropic"/"gemini"."""
     if stub:
@@ -38,7 +40,9 @@ def registry_from_options(
         from .agents import agent_registry
         from .llm import provider_from_env
 
-        registry.update(agent_registry(provider_from_env(agents or None), visual_review))
+        registry.update(
+            agent_registry(provider_from_env(agents or None), visual_review, retriever_factory(retriever))
+        )
     from .divulgacao import divulgacao_registry
     from .publish import publish_registry
 
@@ -60,6 +64,7 @@ def _registry(args: argparse.Namespace) -> Registry:
         getattr(args, "youtube_live", False),
         getattr(args, "meta_live", False),
         getattr(args, "images", None),
+        getattr(args, "retriever", "bm25"),
     )
 
 
@@ -154,7 +159,7 @@ def cmd_report(args: argparse.Namespace) -> int:
 
 def cmd_search(args: argparse.Namespace) -> int:
     from .agents.base import read_text_tolerant
-    from .rag import BM25, chunk_text
+    from .rag import chunk_text
 
     target = Path(args.path)
     if not target.exists():
@@ -170,16 +175,19 @@ def cmd_search(args: argparse.Namespace) -> int:
     if not chunks:
         print(f"nada para indexar em {target}")
         return 1
-    for hit in BM25(chunks).search(args.query, args.k):
+    digits = "6.4f" if args.retriever == "hibrido" else "5.2f"  # a fusão por posição soma frações pequenas
+    for hit in retriever_factory(args.retriever)(chunks).search(args.query, args.k):
         c = hit.chunk
-        print(f"[{hit.score:5.2f}] {owner[c.id]} · {c.heading or '-'}\n    {' '.join(c.text.split())[:240]}")
+        print(
+            f"[{hit.score:{digits}}] {owner[c.id]} · {c.heading or '-'}\n    {' '.join(c.text.split())[:240]}"
+        )
     return 0
 
 
 def cmd_eval(args: argparse.Namespace) -> int:
     from .evals import run_eval
 
-    rep = run_eval()
+    rep = run_eval(retrievers={n: retriever_factory(n) for n in RETRIEVERS[1:]} if args.semantic else None)
     print(rep.markdown())
     return 0 if rep.ok else 1
 
@@ -202,7 +210,13 @@ def cmd_serve(args: argparse.Namespace) -> int:
     app = create_app(
         runs,
         lambda: registry_from_options(
-            args.stub, args.agents, args.visual_review, args.youtube_live, args.meta_live, args.images
+            args.stub,
+            args.agents,
+            args.visual_review,
+            args.youtube_live,
+            args.meta_live,
+            args.images,
+            args.retriever,
         ),
         token=token,
         notifier=notifier_from_env(),
@@ -342,6 +356,12 @@ def main(argv: list[str] | None = None) -> int:
                 help="gera as imagens por API (gemini cobra; fake é demonstração). Sem isto, o estágio é manual",
             )
             p.add_argument(
+                "--retriever",
+                choices=RETRIEVERS,
+                default="bm25",
+                help="busca do agente de fatos em dossiê longo (embeddings e hibrido: extra [embeddings], modelo local)",
+            )
+            p.add_argument(
                 "--meta-live",
                 action="store_true",
                 help="publica de verdade no Instagram (NÃO há modo privado; pede META_* no ambiente). Sem isto, simula",
@@ -354,13 +374,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("slugs", nargs="*")
     p.set_defaults(fn=cmd_report)
 
-    p = sub.add_parser("search", help="busca BM25 em um arquivo ou pasta de .md (ex.: roteiros anteriores)")
+    p = sub.add_parser("search", help="busca em um arquivo ou pasta de .md (ex.: roteiros anteriores)")
     p.add_argument("path")
     p.add_argument("query")
     p.add_argument("-k", type=int, default=5)
+    p.add_argument("--retriever", choices=RETRIEVERS, default="bm25")
     p.set_defaults(fn=cmd_search)
 
     p = sub.add_parser("eval", help="avaliação por mutação dos validadores (offline, sem custo)")
+    p.add_argument(
+        "--semantic", action="store_true", help="mede também embeddings e híbrido (extra [embeddings])"
+    )
     p.set_defaults(fn=cmd_eval)
 
     p = sub.add_parser("serve", help="API HTTP e interface web dos portões (precisa do extra [api])")
@@ -374,6 +398,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--youtube-live", action="store_true", help="envio real ao YouTube (sempre privado)")
     p.add_argument("--meta-live", action="store_true", help="publicação real no Instagram (pública na hora)")
     p.add_argument("--images", choices=("fake", "gemini"), default=None, help="gera as imagens por API")
+    p.add_argument("--retriever", choices=RETRIEVERS, default="bm25", help="busca do agente de fatos")
     p.set_defaults(fn=cmd_serve)
 
     p = sub.add_parser("recortar", help="recorta o fundo verde de uma figurinha (PNG com transparência)")
@@ -390,7 +415,13 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if args.cmd in ("status", "events", "report", "eval", "search", "meta-check", "youtube-auth", "recortar"):
         args.stub = False
-    return args.fn(args)
+    try:
+        if getattr(args, "retriever", "bm25") != "bm25":
+            retriever_factory(args.retriever)  # sem o extra, avisa antes de começar
+        return args.fn(args)
+    except EmbeddingsUnavailable as exc:
+        print(exc)
+        return 1
 
 
 if __name__ == "__main__":
