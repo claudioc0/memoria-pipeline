@@ -14,6 +14,7 @@ import random
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from .agents.imagens_prompts import validate_prompts
 from .rag import BM25, Chunk, Retriever, chunk_text
 from .scenes import Asset, Timing, Word, parse_spec, validate_scenes
 from .validators import (
@@ -141,6 +142,19 @@ def timing(dt: float = 0.5) -> Timing:
     )
 
 
+def _imagem_bloco(ch: int) -> str:
+    return (
+        f"## Capítulo {ch:02d}\n"
+        f"### ia-c{ch}-a · illustration · 16:9\nGaragem antiga ao entardecer, ilustração editorial, sem texto.\n"
+        f"### ia-c{ch}-b · illustration · 16:9\nEstrada de terra ao amanhecer, ilustração editorial, sem texto.\n"
+        f"### fig-c{ch}-a · sticker · 1:1\nUma chave antiga sobre fundo verde chapado, sem texto.\n"
+        f"### fig-c{ch}-b · sticker · 1:1\nUm ônibus de brinquedo sobre fundo verde chapado, sem texto.\n"
+    )
+
+
+IMAGENS = _imagem_bloco(1) + _imagem_bloco(2)
+
+
 @dataclass
 class Case:
     """Entradas de um validador. Cada mutação devolve uma cópia alterada."""
@@ -151,6 +165,7 @@ class Case:
     titulo: str = TITULO
     cenas: dict = field(default_factory=cenas)
     assets: dict = field(default_factory=lambda: dict(ASSETS))
+    imagens: str = IMAGENS
 
 
 def run_validators(c: Case) -> list[tuple[str, Issue]]:
@@ -163,6 +178,7 @@ def run_validators(c: Case) -> list[tuple[str, Issue]]:
     add("fatos", validate_fatos(c.fatos, c.dossie, FatosRules(min_facts=3)))
     add("roteiro", validate_roteiro(c.roteiro, c.fatos, ROTEIRO_RULES))
     add("titulo", validate_titulo(c.titulo, c.fatos, ROTEIRO_RULES))
+    add("imagens_prompts", validate_prompts(c.imagens, {1, 2}))
     try:
         spec = parse_spec(json.dumps(c.cenas))
     except ValueError as exc:
@@ -239,6 +255,14 @@ MUTATIONS: tuple[Mutation, ...] = (
              lambda c: c.cenas["scenes"][1]["background"].update(asset="foto-fantasma")),
     Mutation("cena-fato-inexistente", "cenas", "fatos", "cena cita fato que não existe", _scene(0, facts=["F42"])),
     Mutation("cena-campo-extra", "cenas", "schema", "campo fora do schema", _scene(0, cor="azul")),
+    Mutation("imagem-figurinha-sem-fundo-verde", "imagens_prompts", "figurinha", "figurinha que não pode ser recortada",
+             _rep("imagens", "chave antiga sobre fundo verde chapado", "chave antiga sobre fundo branco")),
+    Mutation("imagem-capitulo-sem-bloco", "imagens_prompts", "cobertura", "capítulo do roteiro sem imagens",
+             lambda c: setattr(c, "imagens", _imagem_bloco(1))),
+    Mutation("imagem-pede-logotipo", "imagens_prompts", "prompt", "prompt que pede logotipo (a IA erra letras)",
+             _rep("imagens", "Garagem antiga ao entardecer, ilustração editorial, sem texto.", "Fachada com o logotipo da empresa.")),
+    Mutation("imagem-bloco-fora-de-capitulo", "imagens_prompts", "capitulo", "bloco antes de qualquer capítulo",
+             lambda c: setattr(c, "imagens", "### ia-solto · illustration · 16:9\nCena, sem texto.\n" + c.imagens)),
 )  # fmt: skip
 
 

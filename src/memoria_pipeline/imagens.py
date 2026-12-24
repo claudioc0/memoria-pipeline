@@ -40,12 +40,17 @@ class PromptSpec:
     kind: str
     aspect: str
     prompt: str
+    chapter: int = 0  # 0 = bloco fora de um `## Capítulo N`
+
+
+CHAPTER = re.compile(r"^##\s+Cap[ií]tulo\s+(\d+)", re.IGNORECASE)
 
 
 def parse_prompts(text: str) -> tuple[list[PromptSpec], list[str]]:
     specs: list[PromptSpec] = []
     problems: list[str] = []
     current: dict | None = None
+    chapter = 0
 
     def close() -> None:
         if current is None:
@@ -56,17 +61,23 @@ def parse_prompts(text: str) -> tuple[list[PromptSpec], list[str]]:
             problems.append(f"{where}: prompt vazio")
         elif TEXT_REQUEST.search(prompt):
             problems.append(f"{where}: o prompt pede texto/logotipo (a IA erra letras); descreva sem texto")
-        specs.append(PromptSpec(current["id"], current["kind"], current["aspect"], prompt))
+        specs.append(
+            PromptSpec(current["id"], current["kind"], current["aspect"], prompt, current["chapter"])
+        )
 
     for line in text.splitlines():
-        if line.startswith("### "):
+        heading = CHAPTER.match(line)
+        if heading:
+            close()
+            current, chapter = None, int(heading.group(1))
+        elif line.startswith("### "):
             close()
             m = BLOCK.match(line.strip())
             if not m:
                 problems.append(f"título de bloco inválido: {line.strip()!r} (use `### id · tipo · 16:9`)")
                 current = None
                 continue
-            current = {**m.groupdict(), "lines": []}
+            current = {**m.groupdict(), "lines": [], "chapter": chapter}
             if m["kind"] not in KINDS:
                 problems.append(f"{m['id']}: tipo {m['kind']!r} inválido (use {' ou '.join(KINDS)})")
             if m["aspect"] not in ASPECTS:

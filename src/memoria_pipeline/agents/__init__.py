@@ -13,6 +13,7 @@ from .cenas import (
     hyperframes_check,
 )
 from .fatos import FatosAgent, FatosValidationFailed
+from .imagens_prompts import ImagePromptsAgent, ImagePromptsFailed
 from .roteiro import RoteiroAgent, ValidationFailed
 
 
@@ -29,6 +30,7 @@ def agent_registry(provider: LLMProvider, visual_review: bool = False) -> Regist
     )
     return {
         "fatos": FatosAgent(provider),
+        "imagens_prompts": ImagePromptsAgent(provider),
         "roteiro": RoteiroAgent(provider),
         "cenas": cenas,
         "montagem": montagem,
@@ -39,6 +41,8 @@ __all__ = [
     "CenasAgent",
     "FatosAgent",
     "FatosValidationFailed",
+    "ImagePromptsAgent",
+    "ImagePromptsFailed",
     "MontagemAdapter",
     "RoteiroAgent",
     "ScenesValidationFailed",

@@ -196,6 +196,13 @@ Há dois provedores: `fake` (cor sólida derivada do prompt; demonstração e te
 `imagens/prompts.md` (um bloco `### id · illustration · 16:9` por imagem), gera, e escreve `imagens/manifest.json` no
 mesmo formato que o agente de cenas já lê, com a origem marcada (`ia`, modelo, hash do prompt).
 
+O arquivo `prompts.md` vem do agente do estágio **`imagens_prompts`** (roteiro + `fatos.md` + guia de estilo opcional
+em `imagens/estilo.md`), com o mesmo laço dos outros agentes. O validador (que reaproveita o parser do estágio
+`imagens`, então não há dois formatos) exige: todo capítulo do roteiro coberto, pelo menos 2 ilustrações e 2
+figurinhas por capítulo, bloco sempre dentro do seu capítulo, figurinha 1:1 sobre "fundo verde" (para o recorte),
+nenhum pedido de texto ou logotipo e o mesmo teto de custo do estágio seguinte. O system prompt também proíbe
+nomear pessoas e marcas reais: o gerador inventaria um rosto; pessoas e fatos reais ficam para fotos de época.
+
 Como cada imagem custa e a IA erra letras:
 
 - prompt que pede texto, logotipo ou legenda é barrado **antes de gastar**;
@@ -217,8 +224,8 @@ GEMINI_IMAGE_MODEL=... memoria-pipeline run meu-video --images gemini   # cobra;
 
 ## Resultados medidos
 
-**Avaliação por mutação** (`memoria-pipeline eval`, roda no CI sem chave): 21 falhas do tipo que um modelo comete são
-injetadas, uma por vez, num conjunto limpo e inventado. **21 de 21 detectadas** com o código de erro esperado, e **0
+**Avaliação por mutação** (`memoria-pipeline eval`, roda no CI sem chave): 25 falhas do tipo que um modelo comete são
+injetadas, uma por vez, num conjunto limpo e inventado. **25 de 25 detectadas** com o código de erro esperado, e **0
 falsos alarmes** no conjunto limpo. Se alguém afrouxar um validador, a taxa cai e o CI falha. Limite: mede o que foi
 injetado, não os erros futuros do modelo; o validador de números, por exemplo, não distingue "cinco anos" quando
 coincide com uma diferença real entre anos.
@@ -268,6 +275,7 @@ Por isso **não há aqui taxa de aprovação nem comparação com o fluxo manual
 | [`api.py`](src/memoria_pipeline/api.py), [`web/`](src/memoria_pipeline/web) | API HTTP, trabalhos em segundo plano, interface web dos portões |
 | [`youtube.py`](src/memoria_pipeline/youtube.py), [`publish.py`](src/memoria_pipeline/publish.py) | Pacote de publicação, envio retomável e miniatura no YouTube (sempre privado) |
 | [`meta.py`](src/memoria_pipeline/meta.py), [`divulgacao.py`](src/memoria_pipeline/divulgacao.py) | Reels no Instagram pela Graph API (portão antes, simulação por padrão) |
+| [`agents/imagens_prompts.py`](src/memoria_pipeline/agents/imagens_prompts.py) | Agente que escreve os prompts de imagem (cobertura por capítulo, figurinhas, sem texto) |
 | [`images.py`](src/memoria_pipeline/images.py), [`imagens.py`](src/memoria_pipeline/imagens.py) | `ImageProvider` (Gemini, fake) e estágio de imagens com teto de custo e retomada |
 | [`webhook.py`](src/memoria_pipeline/webhook.py), [`integrations/n8n/`](integrations/n8n) | Aviso de saída assinado e fluxos do n8n |
 | [`evals.py`](src/memoria_pipeline/evals.py), [`metrics.py`](src/memoria_pipeline/metrics.py) | Avaliação por mutação e métricas por execução |
