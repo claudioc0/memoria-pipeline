@@ -37,4 +37,4 @@ Uma chave antiga de metal, ilustração simples com contorno grosso, sobre fundo
   tarefa sua.
 - Cada prompt é autossuficiente (o gerador não vê os outros) e repete o estilo do vídeo em poucas palavras.
 - Nada que o roteiro não sustente: não invente época, cor ou objeto que contradiga `fatos.md`.
-- No máximo 40 `illustration` no vídeo inteiro.
+- No máximo 40 imagens (ilustrações + figurinhas somadas) no vídeo inteiro: cada uma custa.

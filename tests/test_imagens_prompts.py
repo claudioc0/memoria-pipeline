@@ -105,7 +105,7 @@ def test_agent_writes_prompts_that_the_images_stage_consumes(tmp_path):
     # cadeia inteira: o arquivo escrito pelo agente é aceito pelo estágio de imagens sem mudança
     img = FakeImageProvider()
     ImagensAdapter(img)(StageContext(BY_ID["imagens"], None, "demo", v))
-    assert len(img.calls) == 4  # as figurinhas esperam o recorte
+    assert len(img.calls) == 8  # 4 ilustrações + 4 figurinhas (recortadas)
     assert (v / "imagens" / "manifest.json").exists()
 
 

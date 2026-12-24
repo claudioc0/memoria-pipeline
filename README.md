@@ -210,6 +210,8 @@ Como cada imagem custa e a IA erra letras:
 - o manifesto é gravado a cada imagem, então uma falha no meio não perde nem recobra o que já foi gerado; prompt
   editado ou id citado numa nota de rejeição é refeito, o resto não;
 - recusa do filtro de segurança de uma imagem não derruba as outras;
+- **figurinhas** são geradas sobre fundo verde e recortadas (`recorte.py`, abaixo); o bruto fica em `imagens/brutas/`,
+  então se o recorte falhar a nova tentativa não gera nem cobra de novo;
 - o estágio tem **portão humano**: ninguém segue com imagem que não viu.
 
 ```bash
@@ -219,8 +221,19 @@ GEMINI_IMAGE_MODEL=... memoria-pipeline run meu-video --images gemini   # cobra;
 
 > Testado com transporte simulado (formato do pedido e da resposta, tentativas, bloqueios, custo). **Nunca gerou uma
 > imagem de verdade** neste repositório, e o formato do pedido (`responseModalities`, `imageConfig.aspectRatio`) segue a
-> documentação como a conheço. Figurinhas (fundo transparente) ficam **pendentes**: o recorte de fundo é um passo à
-> parte e não está implementado aqui.
+> documentação como a conheço.
+
+### Recorte de figurinhas
+
+`memoria-pipeline recortar entrada.png saida.png` (ou automático no estágio `imagens`) transforma fundo verde chapado
+em transparência, com Pillow. A cor do fundo é **estimada pela borda** (geradores não devolvem #00FF00 exato) e o
+recorte é **recusado** se a borda não for verde, em vez de apagar o desenho. O fundo é o que o verde alcança a partir
+das bordas **mais os furos** com a cor exata do fundo (o buraco de uma chave); um verde de outra tonalidade dentro do
+objeto é preservado. A borda ganha transparência gradual e só ela perde o reflexo verde: o interior não muda de cor.
+Não recorta nem redimensiona, e desconfia de resultado com menos de 10% ou mais de 97% de transparência. Medido em
+1024×1024 com ruído de JPEG: cerca de 3 s por figurinha. Testado com imagens sintéticas (ruído, JPEG, verde "folha",
+furo, objeto verde interno); **não foi testado com figurinhas geradas por um modelo real**, onde sombras projetadas e
+degradês de fundo podem exigir ajuste dos limites no topo de `recorte.py`.
 
 ## Resultados medidos
 
@@ -276,6 +289,7 @@ Por isso **não há aqui taxa de aprovação nem comparação com o fluxo manual
 | [`youtube.py`](src/memoria_pipeline/youtube.py), [`publish.py`](src/memoria_pipeline/publish.py) | Pacote de publicação, envio retomável e miniatura no YouTube (sempre privado) |
 | [`meta.py`](src/memoria_pipeline/meta.py), [`divulgacao.py`](src/memoria_pipeline/divulgacao.py) | Reels no Instagram pela Graph API (portão antes, simulação por padrão) |
 | [`agents/imagens_prompts.py`](src/memoria_pipeline/agents/imagens_prompts.py) | Agente que escreve os prompts de imagem (cobertura por capítulo, figurinhas, sem texto) |
+| [`recorte.py`](src/memoria_pipeline/recorte.py) | Recorte de fundo verde por cor estimada da borda, furos e borda suave |
 | [`images.py`](src/memoria_pipeline/images.py), [`imagens.py`](src/memoria_pipeline/imagens.py) | `ImageProvider` (Gemini, fake) e estágio de imagens com teto de custo e retomada |
 | [`webhook.py`](src/memoria_pipeline/webhook.py), [`integrations/n8n/`](integrations/n8n) | Aviso de saída assinado e fluxos do n8n |
 | [`evals.py`](src/memoria_pipeline/evals.py), [`metrics.py`](src/memoria_pipeline/metrics.py) | Avaliação por mutação e métricas por execução |

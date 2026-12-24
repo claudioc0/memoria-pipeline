@@ -212,6 +212,25 @@ def cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_recortar(args: argparse.Namespace) -> int:
+    from .recorte import CutoutError, cutout
+
+    src = Path(args.entrada)
+    if not src.is_file():
+        print(f"não existe: {src}")
+        return 1
+    try:
+        res = cutout(src.read_bytes())
+    except CutoutError as exc:
+        print(f"recorte recusado: {exc}")
+        return 1
+    Path(args.saida).write_bytes(res.png)
+    print(
+        f"ok: {args.saida} ({res.size[0]}x{res.size[1]}, {res.transparent:.0%} transparente, fundo {res.key})"
+    )
+    return 0
+
+
 def cmd_meta_check(args: argparse.Namespace) -> int:
     from .meta import MetaClient, MetaCredentials, MetaError
 
@@ -357,6 +376,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--images", choices=("fake", "gemini"), default=None, help="gera as imagens por API")
     p.set_defaults(fn=cmd_serve)
 
+    p = sub.add_parser("recortar", help="recorta o fundo verde de uma figurinha (PNG com transparência)")
+    p.add_argument("entrada")
+    p.add_argument("saida")
+    p.set_defaults(fn=cmd_recortar)
+
     p = sub.add_parser("meta-check", help="confere token e conta do Instagram sem publicar nada")
     p.set_defaults(fn=cmd_meta_check)
 
@@ -364,7 +388,7 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(fn=cmd_youtube_auth)
 
     args = ap.parse_args(argv)
-    if args.cmd in ("status", "events", "report", "eval", "search", "meta-check", "youtube-auth"):
+    if args.cmd in ("status", "events", "report", "eval", "search", "meta-check", "youtube-auth", "recortar"):
         args.stub = False
     return args.fn(args)
 

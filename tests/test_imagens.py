@@ -69,10 +69,10 @@ def test_generates_illustrations_writes_manifest_with_provenance(tmp_path):
     v = make(tmp_path)
     provider = FakeImageProvider()
     res = ImagensAdapter(provider)(ctx(v))
-    assert len(provider.calls) == 2  # a figurinha não é gerada aqui
-    assert "fig-chave" in res.note and "recorte" in res.note
+    assert len(provider.calls) == 3 and "3 imagem" in res.note  # 2 ilustrações + 1 figurinha (recortada)
     rows = {r["id"]: r for r in json.loads((v / "imagens" / "manifest.json").read_text(encoding="utf-8"))}
-    assert set(rows) == {"ia-garagem", "ia-estrada"} and rows["ia-garagem"]["origem"] == "ia"
+    assert set(rows) == {"ia-garagem", "ia-estrada", "fig-chave"} and rows["ia-garagem"]["origem"] == "ia"
+    assert rows["fig-chave"]["file"] == "fig-chave.png" and rows["fig-chave"]["recorte"]["transparente"] > 0.5
     assert (v / "imagens" / rows["ia-garagem"]["file"]).read_bytes().startswith(b"\x89PNG")
     assets = load_assets(v)  # o agente de cenas lê o mesmo manifesto sem mudança
     assert assets["ia-garagem"].kind == "illustration" and assets["ia-garagem"].credit == ""
@@ -83,7 +83,7 @@ def test_rerun_neither_regenerates_nor_recharges(tmp_path):
     provider = FakeImageProvider()
     ImagensAdapter(provider)(ctx(v))
     ImagensAdapter(provider)(ctx(v))
-    assert len(provider.calls) == 2
+    assert len(provider.calls) == 3
 
 
 def test_edited_prompt_and_rejection_note_regenerate_only_what_changed(tmp_path):
@@ -92,9 +92,9 @@ def test_edited_prompt_and_rejection_note_regenerate_only_what_changed(tmp_path)
     ImagensAdapter(provider)(ctx(v))
     (v / "imagens" / "prompts.md").write_text(PROMPTS.replace("entardecer", "meio-dia"), encoding="utf-8")
     ImagensAdapter(provider)(ctx(v))
-    assert [c.prompt[:20] for c in provider.calls[2:]] == ["Garagem de ônibus ao"]  # só a editada
+    assert [c.prompt[:20] for c in provider.calls[3:]] == ["Garagem de ônibus ao"]  # só a editada
     ImagensAdapter(provider)(ctx(v, feedback=["refaça a ia-estrada: muito escura"]))
-    assert len(provider.calls) == 4 and provider.calls[3].aspect == "9:16"
+    assert len(provider.calls) == 5 and provider.calls[4].aspect == "9:16"
 
 
 def test_budget_cap_blocks_before_spending(tmp_path):
@@ -118,7 +118,7 @@ def test_blocked_image_keeps_the_good_ones_and_fails_the_stage(tmp_path):
     with pytest.raises(RuntimeError, match="ia-estrada"):
         ImagensAdapter(p)(ctx(v))
     saved = json.loads((v / "imagens" / "manifest.json").read_text(encoding="utf-8"))
-    assert [r["id"] for r in saved] == ["ia-garagem"]
+    assert [r["id"] for r in saved] == ["ia-garagem", "fig-chave"]
     p2 = FakeImageProvider()  # retomada: só a que faltou é cobrada
     ImagensAdapter(p2)(ctx(v))
     assert len(p2.calls) == 1
@@ -230,3 +230,23 @@ def test_cli_images_fake_runs_the_stage_and_stops_at_its_gate(tmp_path, monkeypa
     out = capsys.readouterr().out
     assert "Imagens" in out and "APROVAÇÃO" in out
     assert (tmp_path / "demo" / "video" / "imagens" / "manifest.json").exists()
+
+
+def test_failed_cutout_keeps_the_raw_sticker_and_retry_does_not_pay_again(tmp_path):
+    v = make(tmp_path, "### fig-x · sticker · 1:1\nUma chave sobre fundo verde, sem texto.\n")
+
+    class NotGreen(FakeImageProvider):
+        def generate(self, request):
+            base = super().generate(request)  # registra a chamada
+            return type(base)(png(40, 40, (200, 180, 140)), "image/png")
+
+    p = NotGreen()
+    with pytest.raises(RuntimeError, match="não é verde"):
+        ImagensAdapter(p)(ctx(v))
+    assert len(p.calls) == 1 and list((v / "imagens" / "brutas").glob("fig-x.png"))
+    with pytest.raises(RuntimeError, match="não é verde"):
+        ImagensAdapter(p)(ctx(v))
+    assert len(p.calls) == 1  # o bruto guardado foi reaproveitado: nenhuma nova cobrança
+    p2 = FakeImageProvider()  # rejeição no portão citando o id: gera outra figurinha
+    ImagensAdapter(p2)(ctx(v, feedback=["refaça fig-x"]))
+    assert len(p2.calls) == 1 and (v / "imagens" / "fig-x.png").exists()

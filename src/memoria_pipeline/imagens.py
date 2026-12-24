@@ -6,8 +6,8 @@ Formato de `prompts.md` (um bloco por imagem; os títulos `##` só organizam):
     ### ia-garagem · illustration · 16:9
     Garagem de ônibus ao entardecer, estilo ilustração editorial, sem texto.
 
-Regras: id único e seguro para nome de arquivo; `illustration` é gerada aqui; `sticker` precisa de recorte de fundo
-(passo à parte) e fica listada como pendente; prompt não pede texto, logotipo nem legenda (a IA erra letras).
+Regras: id único e seguro para nome de arquivo; `illustration` é gerada aqui; `sticker` é gerada sobre fundo verde e recortada
+(`recorte.py`) para PNG transparente; prompt não pede texto, logotipo nem legenda (a IA erra letras).
 O manifesto marca a origem (`ia`, modelo, hash do prompt). Retomada: o que já existe (mesmo modelo e prompt) não é gerado nem cobrado de novo; ids citados numa nota de
 rejeição do portão são refeitos.
 """
@@ -22,6 +22,7 @@ from pathlib import Path
 
 from .adapters import Registry, StageContext, StageResult
 from .images import ASPECTS, ImageBlocked, ImageError, ImageProvider, ImageRequest
+from .recorte import CutoutError, cutout
 from .state import Cost
 
 BLOCK = re.compile(
@@ -103,12 +104,7 @@ class ImagensAdapter:
 
     def __call__(self, ctx: StageContext) -> StageResult:
         images = ctx.video_dir / "imagens"
-        src = images / "prompts.md"
-        if not src.is_file():
-            raise RuntimeError("imagens/prompts.md não existe (estágio imagens_prompts)")
-        specs, problems = parse_prompts(src.read_text(encoding="utf-8-sig"))
-        if problems:
-            raise RuntimeError("prompts de imagem com problemas: " + "; ".join(problems))
+        specs = self._load_specs(images)
         manifest_path = images / "manifest.json"
         rows = (
             {r["id"]: r for r in json.loads(manifest_path.read_text(encoding="utf-8"))}
@@ -117,11 +113,7 @@ class ImagensAdapter:
         )
         # ids citados numa nota de rejeição do portão são refeitos mesmo que o arquivo exista
         forced = {s.id for s in specs if any(s.id in note for note in ctx.feedback)}
-        todo = [
-            s
-            for s in specs
-            if s.kind == "illustration" and (s.id in forced or not self._done(images, rows.get(s.id), s))
-        ]
+        todo = [s for s in specs if s.id in forced or not self._done(images, rows.get(s.id), s)]
         if len(todo) > self.max_images:
             raise RuntimeError(
                 f"{len(todo)} imagens a gerar passam do teto de {self.max_images}: "
@@ -130,40 +122,82 @@ class ImagensAdapter:
         cost, failures = Cost(), []
         for spec in todo:
             try:
-                result = self.provider.generate(ImageRequest(spec.prompt, spec.aspect))
-            except ImageBlocked as exc:  # uma recusa não perde as imagens boas já geradas
+                rows[spec.id] = self._make(images, spec, spec.id in forced, cost)
+            except (ImageBlocked, CutoutError) as exc:  # uma recusa não perde as imagens boas já geradas
                 failures.append(f"{spec.id}: {exc}")
                 continue
             except ImageError as exc:
                 self._save(manifest_path, rows)
                 raise RuntimeError(f"{spec.id}: {exc}") from exc
-            name = spec.id + result.extension
-            (images / name).write_bytes(result.data)
-            rows[spec.id] = {
-                "id": spec.id,
-                "kind": spec.kind,
-                "file": name,
-                "credit": "",
-                "origem": "ia",
-                "modelo": self.provider.model,
-                "prompt_sha256": _fingerprint(self.provider, spec),
-            }
             self._save(
                 manifest_path, rows
-            )  # a cada imagem: falha adiante não perde nem repete o que já foi pago
-            cost.add(result.cost)
+            )  # a cada imagem: falha adiante não perde nem repete o que foi pago
         self._save(manifest_path, rows)
-        stickers = [s.id for s in specs if s.kind == "sticker" and s.id not in rows]
         if failures:
-            raise RuntimeError("imagens recusadas pela API: " + "; ".join(failures))
+            raise RuntimeError("imagens que não saíram: " + "; ".join(failures))
         note = f"{len(todo)} imagem(ns) gerada(s) por {self.provider.name}"
-        if stickers:
-            note += f"; {len(stickers)} figurinha(s) pendente(s) de recorte de fundo: {', '.join(stickers)}"
         return StageResult(
             artifacts=["imagens/manifest.json"] + [f"imagens/{r['file']}" for r in rows.values()],
             cost=cost,
             note=note,
         )
+
+    @staticmethod
+    def _load_specs(images: Path) -> list[PromptSpec]:
+        src = images / "prompts.md"
+        if not src.is_file():
+            raise RuntimeError("imagens/prompts.md não existe (estágio imagens_prompts)")
+        specs, problems = parse_prompts(src.read_text(encoding="utf-8-sig"))
+        if problems:
+            raise RuntimeError("prompts de imagem com problemas: " + "; ".join(problems))
+        return specs
+
+    def _row(self, spec: PromptSpec, file: str, **extra) -> dict:
+        return {
+            "id": spec.id,
+            "kind": spec.kind,
+            "file": file,
+            "credit": "",
+            "origem": "ia",
+            "modelo": self.provider.model,
+            "prompt_sha256": _fingerprint(self.provider, spec),
+            **extra,
+        }
+
+    def _make(self, images: Path, spec: PromptSpec, force: bool, cost: Cost) -> dict:
+        if spec.kind == "illustration":
+            result = self.provider.generate(ImageRequest(spec.prompt, spec.aspect))
+            cost.add(result.cost)
+            name = spec.id + result.extension
+            (images / name).write_bytes(result.data)
+            return self._row(spec, name)
+        raw = self._raw(images, spec, force, cost)
+        cut = cutout(
+            raw.read_bytes()
+        )  # CutoutError: o bruto fica guardado, a nova tentativa não gera de novo
+        name = spec.id + ".png"
+        (images / name).write_bytes(cut.png)
+        return self._row(
+            spec, name, recorte={"cor_fundo": list(cut.key), "transparente": round(cut.transparent, 3)}
+        )
+
+    def _raw(self, images: Path, spec: PromptSpec, force: bool, cost: Cost) -> Path:
+        """Figurinha bruta (fundo verde). Reaproveita a já gerada com o mesmo prompt: recortar de novo não custa."""
+        raw_dir = images / "brutas"
+        raw_dir.mkdir(exist_ok=True)
+        stamp = raw_dir / f"{spec.id}.sha"
+        fp = _fingerprint(self.provider, spec)
+        existing = [p for p in raw_dir.glob(f"{spec.id}.*") if p.suffix != ".sha"]
+        if existing and not force and stamp.exists() and stamp.read_text(encoding="utf-8") == fp:
+            return existing[0]
+        for old in existing:
+            old.unlink()
+        result = self.provider.generate(ImageRequest(spec.prompt, spec.aspect))
+        cost.add(result.cost)
+        path = raw_dir / (spec.id + result.extension)
+        path.write_bytes(result.data)
+        stamp.write_text(fp, encoding="utf-8")
+        return path
 
     def _done(self, images: Path, row: dict | None, spec: PromptSpec) -> bool:
         """Já gerada com este mesmo modelo, proporção e prompt (prompt editado = gerar de novo)."""

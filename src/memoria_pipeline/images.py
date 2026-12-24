@@ -59,20 +59,25 @@ class ImageProvider(Protocol):
     def generate(self, request: ImageRequest) -> ImageResult: ...
 
 
-def png(width: int, height: int, rgb: tuple[int, int, int]) -> bytes:
-    """PNG de cor sólida (RGB, 8 bits), só com a biblioteca padrão."""
+def png_pixels(width: int, height: int, pixel: Callable[[int, int], tuple[int, int, int]]) -> bytes:
+    """PNG RGB de 8 bits a partir de uma função de pixel, só com a biblioteca padrão."""
 
     def chunk(kind: bytes, payload: bytes) -> bytes:
         body = kind + payload
         return struct.pack(">I", len(payload)) + body + struct.pack(">I", zlib.crc32(body))
 
-    row = b"\x00" + bytes(rgb) * width
+    raw = b"".join(b"\x00" + b"".join(bytes(pixel(x, y)) for x in range(width)) for y in range(height))
     return (
         b"\x89PNG\r\n\x1a\n"
         + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
-        + chunk(b"IDAT", zlib.compress(row * height))
+        + chunk(b"IDAT", zlib.compress(raw))
         + chunk(b"IEND", b"")
     )
+
+
+def png(width: int, height: int, rgb: tuple[int, int, int]) -> bytes:
+    """PNG de cor sólida."""
+    return png_pixels(width, height, lambda x, y: rgb)
 
 
 class FakeImageProvider:
@@ -87,7 +92,14 @@ class FakeImageProvider:
         self.calls.append(request)
         h = hashlib.sha256(request.prompt.encode()).digest()
         w, ht = (64, 36) if request.aspect == "16:9" else (36, 64) if request.aspect == "9:16" else (48, 48)
-        return ImageResult(png(w, ht, (h[0], h[1], h[2])), "image/png")
+        color = (h[0], h[1], h[2])
+        if "fundo verde" in request.prompt.lower():  # figurinha: objeto no centro sobre verde chapado
+            obj = (max(color[0], 120), min(color[1], 90), color[2])
+            inside = lambda x, y: abs(x - w / 2) < w / 4 and abs(y - ht / 2) < ht / 4
+            return ImageResult(
+                png_pixels(w, ht, lambda x, y: obj if inside(x, y) else (20, 210, 20)), "image/png"
+            )
+        return ImageResult(png(w, ht, color), "image/png")
 
 
 class GeminiImageProvider:

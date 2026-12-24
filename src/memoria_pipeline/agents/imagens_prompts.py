@@ -25,7 +25,9 @@ GREEN = re.compile(r"fundo\s+verde|green\s+background", re.IGNORECASE)
 class ImagePromptRules:
     min_illustrations: int = 2  # por capítulo
     min_stickers: int = 2  # por capítulo (padrão do canal: >=2 figurinhas por capítulo)
-    max_images: int = DEFAULT_MAX_IMAGES  # o mesmo teto do estágio imagens: falhar aqui é mais barato que lá
+    max_images: int = (
+        DEFAULT_MAX_IMAGES  # ilustrações + figurinhas: o teto do estágio imagens (falhar aqui é mais barato)
+    )
 
 
 class ImagePromptsFailed(RuntimeError):
@@ -82,9 +84,13 @@ def validate_prompts(text: str, chapters: set[int], rules: ImagePromptRules | No
             issues.append(
                 Issue("cobertura", f"{stk} figurinha(s); mínimo {rules.min_stickers}", where=f"capítulo {ch}")
             )
-    total = sum(s.kind == "illustration" for s in specs)
-    if total > rules.max_images:
-        issues.append(Issue("custo", f"{total} ilustrações passam do teto de {rules.max_images}"))
+    if len(specs) > rules.max_images:
+        issues.append(
+            Issue(
+                "custo",
+                f"{len(specs)} imagens (ilustrações + figurinhas) passam do teto de {rules.max_images}",
+            )
+        )
     return issues
 
 
