@@ -260,11 +260,22 @@ STAGES: tuple[StageSpec, ...] = (
     StageSpec(
         "publicacao",
         "Publicação",
-        Kind.HUMAN,
+        Kind.DETERMINISTIC,
         needs=("descricao", "miniaturas"),
+        reads=("final/<slug>.mp4", "titulo.txt", "final/descricao.md", "thumbnail/*"),
+        writes=("publicacao/pacote.json", "publicacao/checklist.md"),
         gate=True,
         phase=6,
-        note="Fora do escopo automático: o sistema só entrega o pacote e o checklist.",
+        note="Monta e valida o pacote (limites do YouTube). Aprovar autoriza o envio privado.",
+    ),
+    StageSpec(
+        "youtube",
+        "Envio ao YouTube (privado)",
+        Kind.PROVIDER,
+        needs=("publicacao",),
+        writes=("publicacao/youtube.json",),
+        phase=6,
+        note="Sempre privado; tornar público é decisão humana no Studio. Sem credenciais, só simula.",
     ),
 )
 

@@ -137,6 +137,31 @@ defina `MEMORIA_API_URL`, o token da API (credencial *Header Auth* chamada "Memo
 > Os fluxos foram escritos à mão e validados por teste (nós ligados, rotas que existem na API), mas **ainda não os
 > importei numa instância n8n**. Os testes do webhook usam um receptor HTTP real, não o n8n.
 
+## Publicação no YouTube
+
+Dois estágios no fim do grafo. **`publicacao`** monta o pacote (título, descrição, vídeo, miniatura, tags) e o valida
+contra os limites do YouTube *antes* do portão: título até 100 caracteres, descrição até 5 000 bytes, sem `<` nem `>`,
+miniatura até 2 MB, e erro explícito se houver várias miniaturas sem escolha em `publicacao/metadados.json`. Aprovar o
+portão autoriza o envio. **`youtube`** envia pela Data API v3 (envio retomável em blocos de 8 MiB, que continua de onde
+parou se a conexão cair) e define a miniatura.
+
+Limites de desenho, de propósito: o envio é **sempre privado** (não existe opção de publicar; tornar público é decisão
+humana no Studio); declara `containsSyntheticMedia`, porque a produção usa voz e imagens geradas; o padrão é
+**simulação** (grava em `publicacao/youtube.json` o que enviaria); credenciais só do ambiente, escopo mínimo
+(`youtube.upload`); se a miniatura falhar, o `video_id` fica salvo e a nova tentativa não reenvia o vídeo.
+
+```bash
+export YOUTUBE_CLIENT_ID=... YOUTUBE_CLIENT_SECRET=...   # credencial OAuth "App para computador" (Google Cloud)
+memoria-pipeline youtube-auth                            # abre o navegador, imprime YOUTUBE_REFRESH_TOKEN (uma vez)
+memoria-pipeline approve meu-video --youtube-live        # envio real; sem a flag, só simula
+```
+
+Cota: `videos.insert` custa 1 600 das 10 000 unidades diárias padrão. Legendas (`captions.insert`) ficaram de fora
+para não pedir um escopo maior; o `.srt` sobe pelo Studio.
+
+> Testado contra um servidor simulado no nível HTTP (queda no meio do envio, recusas, token revogado). **Nunca enviou
+> um vídeo de verdade**: isso depende de uma credencial do Google que só o dono do canal pode criar.
+
 ## Resultados medidos
 
 **Avaliação por mutação** (`memoria-pipeline eval`, roda no CI sem chave): 21 falhas do tipo que um modelo comete são
@@ -180,7 +205,7 @@ Por isso **não há aqui taxa de aprovação nem comparação com o fluxo manual
 
 | | |
 |---|---|
-| [`stages.py`](src/memoria_pipeline/stages.py), [`graph.py`](src/memoria_pipeline/graph.py) | Grafo declarativo de 19 estágios → grafo LangGraph (nó por estágio e capítulo, `interrupt()` nos portões, laço de rejeição) |
+| [`stages.py`](src/memoria_pipeline/stages.py), [`graph.py`](src/memoria_pipeline/graph.py) | Grafo declarativo de 20 estágios → grafo LangGraph (nó por estágio e capítulo, `interrupt()` nos portões, laço de rejeição) |
 | [`state.py`](src/memoria_pipeline/state.py), [`runner.py`](src/memoria_pipeline/runner.py), [`events.py`](src/memoria_pipeline/events.py) | Estado por estágio e capítulo, retomada, custo, log de eventos |
 | [`agents/`](src/memoria_pipeline/agents) | Agentes de fatos, roteiro e cenas; adaptador de montagem com o laço do crítico |
 | [`validators.py`](src/memoria_pipeline/validators.py), [`numeros.py`](src/memoria_pipeline/numeros.py) | Validadores de fatos, roteiro e título; leitor de números falados em pt-BR |
@@ -188,6 +213,7 @@ Por isso **não há aqui taxa de aprovação nem comparação com o fluxo manual
 | [`critic.py`](src/memoria_pipeline/critic.py) | Crítico visual: checagens por código e parecer do modelo |
 | [`rag.py`](src/memoria_pipeline/rag.py) | Divisão em trechos com deslocamentos, BM25, localização de citações |
 | [`api.py`](src/memoria_pipeline/api.py), [`web/`](src/memoria_pipeline/web) | API HTTP, trabalhos em segundo plano, interface web dos portões |
+| [`youtube.py`](src/memoria_pipeline/youtube.py), [`publish.py`](src/memoria_pipeline/publish.py) | Pacote de publicação, envio retomável e miniatura no YouTube (sempre privado) |
 | [`webhook.py`](src/memoria_pipeline/webhook.py), [`integrations/n8n/`](integrations/n8n) | Aviso de saída assinado e fluxos do n8n |
 | [`evals.py`](src/memoria_pipeline/evals.py), [`metrics.py`](src/memoria_pipeline/metrics.py) | Avaliação por mutação e métricas por execução |
 | [`docs/`](docs) | Estágios, plano, fronteira de publicação, manifesto de extração |

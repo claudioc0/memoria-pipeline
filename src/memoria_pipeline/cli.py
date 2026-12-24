@@ -19,7 +19,9 @@ from .runner import Outcome, Runner, run_dir_for
 from .state import VideoState
 
 
-def registry_from_options(stub: bool, agents: str | None, visual_review: bool = False) -> Registry:
+def registry_from_options(
+    stub: bool, agents: str | None, visual_review: bool = False, youtube_live: bool = False
+) -> Registry:
     """Adaptadores conforme as opções. `agents` None = sem LLM; "" = provedor padrão; "anthropic"/"gemini"."""
     if stub:
         return stub_registry()
@@ -32,12 +34,18 @@ def registry_from_options(stub: bool, agents: str | None, visual_review: bool = 
         from .llm import provider_from_env
 
         registry.update(agent_registry(provider_from_env(agents or None), visual_review))
+    from .publish import publish_registry
+
+    registry.update(publish_registry(youtube_live))  # sem --youtube-live só simula o envio
     return registry
 
 
 def _registry(args: argparse.Namespace) -> Registry:
     return registry_from_options(
-        args.stub, getattr(args, "agents", None), getattr(args, "visual_review", False)
+        args.stub,
+        getattr(args, "agents", None),
+        getattr(args, "visual_review", False),
+        getattr(args, "youtube_live", False),
     )
 
 
@@ -179,12 +187,55 @@ def cmd_serve(args: argparse.Namespace) -> int:
     runs.mkdir(parents=True, exist_ok=True)
     app = create_app(
         runs,
-        lambda: registry_from_options(args.stub, args.agents, args.visual_review),
+        lambda: registry_from_options(args.stub, args.agents, args.visual_review, args.youtube_live),
         token=token,
         notifier=notifier_from_env(),
         public_url=os.environ.get("MEMORIA_PUBLIC_URL"),
     )
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+    return 0
+
+
+def cmd_youtube_auth(args: argparse.Namespace) -> int:
+    """Fluxo de app instalado com redirecionamento local. Imprime só o refresh token; guarde-o no ambiente."""
+    import secrets
+    import webbrowser
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from urllib.parse import parse_qs, urlsplit
+
+    from .youtube import authorization_url, exchange_code
+
+    client_id, secret = os.environ.get("YOUTUBE_CLIENT_ID"), os.environ.get("YOUTUBE_CLIENT_SECRET")
+    if not client_id or not secret:
+        print(
+            "defina YOUTUBE_CLIENT_ID e YOUTUBE_CLIENT_SECRET (credencial OAuth do tipo 'App para computador')"
+        )
+        return 1
+    state, got = secrets.token_urlsafe(16), {}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            got.update({k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()})
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(b"Autorizado. Pode fechar esta aba.")
+
+        def log_message(self, *_):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    redirect = f"http://127.0.0.1:{server.server_port}"
+    url = authorization_url(client_id, redirect, state)
+    print("Abra este endereço e autorize (tentando abrir o navegador):\n" + url)
+    webbrowser.open(url)
+    server.handle_request()
+    server.server_close()
+    if got.get("state") != state or "code" not in got:
+        print(f"autorização não concluída ({got.get('error', 'resposta inesperada')})")
+        return 1
+    print("\nYOUTUBE_REFRESH_TOKEN=" + exchange_code(client_id, secret, got["code"], redirect))
+    print("Guarde no ambiente do servidor. Não cole em chats nem versione.")
     return 0
 
 
@@ -228,6 +279,11 @@ def main(argv: list[str] | None = None) -> int:
                 action="store_true",
                 help="liga o crítico visual na montagem (renderiza quadros; custa chamadas com imagem)",
             )
+            p.add_argument(
+                "--youtube-live",
+                action="store_true",
+                help="envia de verdade ao YouTube (sempre PRIVADO; pede YOUTUBE_* no ambiente). Sem isto, simula",
+            )
         if name in ("approve", "reject"):
             p.add_argument("--note", default="")
         p.set_defaults(fn=fn)
@@ -253,7 +309,11 @@ def main(argv: list[str] | None = None) -> int:
         "--agents", nargs="?", const="", default=None, metavar="PROVEDOR", help="liga os agentes de LLM"
     )
     p.add_argument("--visual-review", action="store_true")
+    p.add_argument("--youtube-live", action="store_true", help="envio real ao YouTube (sempre privado)")
     p.set_defaults(fn=cmd_serve)
+
+    p = sub.add_parser("youtube-auth", help="obtém o refresh token do YouTube (abre o navegador; uma vez)")
+    p.set_defaults(fn=cmd_youtube_auth)
 
     args = ap.parse_args(argv)
     if args.cmd in ("status", "events", "report", "eval", "search"):

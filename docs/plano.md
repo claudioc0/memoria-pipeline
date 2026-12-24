@@ -31,7 +31,7 @@ Hoje o orquestrador é o Claude Code lendo a skill `/video-dark` (26 KB de prosa
 - LangGraph (grafo, checkpoint, `interrupt`) com a SDK da Anthropic.
 - Robô do Gemini e Flow via navegador ficam fora do repositório público (frágeis, risco de termos de uso). O portfólio usa API de imagem atrás da interface; o robô fica como adaptador privado.
 - Números do currículo vêm da Fase 5 (aprovação na primeira passada por portão, edições por portão, custo e tempo por vídeo, medidos nos 31 vídeos). Nada de chute.
-- Sem publicação automática no YouTube. O README apresenta a ferramenta como assistente editorial com humano no circuito.
+- Sem publicação automática **pública** no YouTube. Desde a integração da Fase 6 o pipeline envia só como **privado**, depois de um portão humano; tornar público continua manual. O README apresenta a ferramenta como assistente editorial com humano no circuito.
 
 ## Riscos
 - Vídeos antigos não têm traces: a avaliação usa só artefatos finais e histórico de aprovações.

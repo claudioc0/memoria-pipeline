@@ -2,7 +2,7 @@
 
 Gerado por `docs/gerar_stages_md.py` a partir de [`stages.py`](../src/memoria_pipeline/stages.py).
 
-19 estágios: 9 agente, 5 código, 2 provedor, 1 manual hoje, 2 humano.
+20 estágios: 9 agente, 6 código, 3 provedor, 1 manual hoje, 1 humano.
 
 ```mermaid
 flowchart LR
@@ -25,6 +25,7 @@ flowchart LR
   miniaturas{{"Miniaturas"}}
   short{{"Short"}}
   publicacao{{"Publicação"}}
+  youtube["Envio ao YouTube (privado)"]
   pauta --> dossie
   dossie --> fatos
   fatos --> roteiro
@@ -46,6 +47,7 @@ flowchart LR
   final --> short
   descricao --> publicacao
   miniaturas --> publicacao
+  publicacao --> youtube
 ```
 
 Losango duplo = termina em portão de aprovação humana.
@@ -70,7 +72,8 @@ Losango duplo = termina em portão de aprovação humana.
 | `descricao` | agente |  |  | 3 |  | créditos de toda foto licenciada; fontes citadas existem em fatos.md |
 | `miniaturas` | agente | sim |  | 3 |  |  |
 | `short` | agente | sim |  | 3 |  |  |
-| `publicacao` | humano | sim |  | 6 |  |  |
+| `publicacao` | código | sim |  | 6 |  |  |
+| `youtube` | provedor |  |  | 6 |  |  |
 
 ## Notas
 
@@ -86,4 +89,5 @@ Losango duplo = termina em portão de aprovação humana.
 - **critico**: Nota por cena; até 3 rodadas de correção antes de chamar o humano.
 - **capitulo_gate**: Prévia do capítulo renderizado; aprova ou devolve com nota.
 - **miniaturas**: Conceitos + render determinístico em HTML; teste de leitura a 168 px.
-- **publicacao**: Fora do escopo automático: o sistema só entrega o pacote e o checklist.
+- **publicacao**: Monta e valida o pacote (limites do YouTube). Aprovar autoriza o envio privado.
+- **youtube**: Sempre privado; tornar público é decisão humana no Studio. Sem credenciais, só simula.
