@@ -7,6 +7,10 @@ Nasceu da produção real de um canal de documentários curtos (31 vídeos feito
 orquestrando scripts soltos). O projeto transforma esse fluxo em um sistema com estado, retomada, validação, métricas
 e custo por execução. É um **assistente editorial com humano no circuito**: não publica nada sozinho.
 
+**▶ [Demonstração no ar](https://memoria-pipeline-demo.onrender.com)**: aprove e rejeite portões no navegador, sem
+cadastro. As respostas dos agentes são roteirizadas; o grafo e os validadores são os reais. Hospedagem gratuita: se
+estiver dormindo, a primeira visita espera cerca de um minuto ([como funciona](#demonstração-pública)).
+
 ## Ideia central
 
 Um modelo de linguagem erra de formas previsíveis: inventa citação, troca um ano, afirma lenda como fato, escreve
@@ -139,7 +143,8 @@ rascunho dos fatos cita um trecho inventado, para se ver o validador reprovar e 
 [`render.yaml`](render.yaml) descreve o deploy no plano gratuito do [Render](https://render.com/docs/free): *New →
 Blueprint*, escolher o repositório e aplicar. O plano dorme após 15 minutos sem visitas, então a primeira pode esperar
 cerca de um minuto, e o disco é apagado a cada reinício, o que a demonstração não estranha. Medido em Docker com os
-mesmos limites (0,1 CPU e 512 MB): 41 s para subir, 1,5 a 3 s por passo, 89 MB com 30 sessões.
+mesmos limites (0,1 CPU e 512 MB): 41 s para subir, 1,5 a 3 s por passo, 89 MB com 30 sessões. No ar, o percurso
+completo (11 passos) levou 19 s.
 
 ## Automação com n8n
 
