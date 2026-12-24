@@ -1,4 +1,5 @@
 {
+  "id": "memoriaAvisoPort",
   "name": "Memória — aviso de portão",
   "nodes": [
     {
@@ -19,7 +20,7 @@
       "webhookId": "memoria-callback",
       "credentials": {
         "httpHeaderAuth": {
-          "id": "",
+          "id": "memoriaWebhook01",
           "name": "Memoria webhook token"
         }
       }
@@ -44,7 +45,9 @@
         "subject": "={{ $json.subject }}",
         "emailFormat": "text",
         "text": "={{ $json.text }}",
-        "options": {}
+        "options": {
+          "appendAttribution": false
+        }
       },
       "id": "email",
       "name": "Enviar e-mail",
@@ -56,7 +59,7 @@
       ],
       "credentials": {
         "smtp": {
-          "id": "",
+          "id": "memoriaSmtp00001",
           "name": "SMTP"
         }
       }

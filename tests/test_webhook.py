@@ -121,6 +121,16 @@ def test_n8n_workflows_are_wired_and_call_real_routes(name):
         assert path in routes, u
 
 
+def test_n8n_import_script_matches_ids_in_the_flows():
+    script = (N8N / "importar.sh").read_text(encoding="utf-8")
+    for name in ("novo-video", "aviso-portao"):
+        wf = json.loads((N8N / f"{name}.json").read_text(encoding="utf-8"))
+        assert f"{name}:{wf['id']}" in script
+        for node in wf["nodes"]:
+            for cred in node.get("credentials", {}).values():
+                assert f'"id": "{cred["id"]}", "name": "{cred["name"]}"' in script
+
+
 def client_routes():
     import tempfile
 

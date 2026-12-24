@@ -1,0 +1,47 @@
+# Demonstração local: pipeline (--stub, sem custo) + n8n + Mailpit (caixa de entrada falsa; nenhum e-mail sai daqui).
+# Portas presas a 127.0.0.1. Uso: ver "Automação com n8n" no README.
+name: memoria-demo
+
+services:
+  pipeline:
+    build: ../..
+    environment:
+      MEMORIA_API_TOKEN: ${MEMORIA_API_TOKEN:?crie o .env (ver README)}
+      MEMORIA_WEBHOOK_URL: http://n8n:5678/webhook/memoria-callback
+      MEMORIA_WEBHOOK_TOKEN: ${MEMORIA_WEBHOOK_TOKEN:?crie o .env (ver README)}
+      MEMORIA_PUBLIC_URL: http://localhost:8000
+    ports: ["127.0.0.1:8000:8000"]
+    volumes: ["runs:/data"]
+
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:3.7.6
+    environment:
+      MEMORIA_API_URL: http://pipeline:8000
+      MEMORIA_API_TOKEN: ${MEMORIA_API_TOKEN}
+      MEMORIA_WEBHOOK_TOKEN: ${MEMORIA_WEBHOOK_TOKEN}
+      MEMORIA_MAIL_FROM: pipeline@example.com
+      MEMORIA_MAIL_TO: revisor@example.com
+      # Os fluxos leem MEMORIA_* com $env, que o n8n bloqueia por padrão.
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+      N8N_TEMPLATES_ENABLED: "false"
+      GENERIC_TIMEZONE: America/Sao_Paulo
+    ports: ["127.0.0.1:5678:5678"]
+    volumes:
+      - n8n:/home/node/.n8n
+      - .:/fluxos:ro
+    working_dir: /fluxos
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5678/healthz/readiness').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 4s
+      start_period: 90s
+
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    ports: ["127.0.0.1:8025:8025"]
+
+volumes:
+  runs:
+  n8n:

@@ -145,8 +145,28 @@ O endereço do webhook vem só do ambiente: quem chama a API não escolhe para o
 `http(s)` é aceito. Falha de entrega vira `webhook_failed` no log de eventos e nunca derruba o trabalho. No n8n,
 defina `MEMORIA_API_URL`, o token da API (credencial *Header Auth* chamada "Memoria API token") e o SMTP.
 
-> Os fluxos foram escritos à mão e validados por teste (nós ligados, rotas que existem na API), mas **ainda não os
-> importei numa instância n8n**. Os testes do webhook usam um receptor HTTP real, não o n8n.
+**Demonstração local, sem custo** (Docker): sobe a pipeline em `--stub`, o n8n e o [Mailpit](https://mailpit.axllent.org)
+(caixa de entrada falsa, nenhum e-mail sai da máquina). Portas presas a `127.0.0.1`; os tokens ficam num `.env`
+ignorado pelo git.
+
+```bash
+cd integrations/n8n
+printf 'MEMORIA_API_TOKEN=%s\nMEMORIA_WEBHOOK_TOKEN=%s\n' $(openssl rand -hex 24) $(openssl rand -hex 24) > .env
+docker compose up -d --build --wait
+docker compose exec n8n sh importar.sh              # credenciais + os dois fluxos, já publicados
+docker compose restart n8n && docker compose up -d --wait   # sobe de novo com os webhooks ativos
+. ./.env && curl -X POST http://localhost:5678/webhook/memoria-novo-video \
+  -H "Authorization: Bearer $MEMORIA_WEBHOOK_TOKEN" -H "Content-Type: application/json" \
+  -d '{"slug": "demo-n8n", "tema": "Viação Exemplo", "chapters": 2}'
+# e-mail do portão: http://localhost:8025 · aprovar ou rejeitar: http://localhost:8000 · editor: http://localhost:5678
+docker compose down                                 # com -v, apaga também os dados da demonstração
+```
+
+> Testado com n8n 3.7.6: o `POST` criou a execução, parou no primeiro portão e o e-mail chegou; aprovar e rejeitar
+> pela API geraram os avisos seguintes; sem token ou com token errado, 403. Não testado com um provedor SMTP real. O
+> gatilho responde 200 assim que o fluxo começa: um `slug` repetido falha depois, e isso aparece só nas execuções do n8n.
+> Os fluxos leem `MEMORIA_*` com `$env`, que o n8n bloqueia por padrão; o `compose.yaml` libera, o que é adequado a uma
+> instância só sua, não a um n8n compartilhado.
 
 ## Publicação no YouTube
 

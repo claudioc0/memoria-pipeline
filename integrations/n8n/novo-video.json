@@ -1,4 +1,5 @@
 {
+  "id": "memoriaNovoVideo",
   "name": "Memória — novo vídeo",
   "nodes": [
     {
@@ -19,7 +20,7 @@
       "webhookId": "memoria-novo-video",
       "credentials": {
         "httpHeaderAuth": {
-          "id": "",
+          "id": "memoriaWebhook01",
           "name": "Memoria webhook token"
         }
       }
@@ -47,7 +48,7 @@
       ],
       "credentials": {
         "httpHeaderAuth": {
-          "id": "",
+          "id": "memoriaApiToken1",
           "name": "Memoria API token"
         }
       }
@@ -72,7 +73,7 @@
       ],
       "credentials": {
         "httpHeaderAuth": {
-          "id": "",
+          "id": "memoriaApiToken1",
           "name": "Memoria API token"
         }
       }
