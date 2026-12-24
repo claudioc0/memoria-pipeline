@@ -23,6 +23,27 @@ def read_text_tolerant(path: Path) -> str:
         return raw.decode("cp1252", errors="replace")
 
 
+def review_parts(feedback: list[str], previous: str = "", heading: str = "#") -> list[str]:
+    """Notas de rejeição e a última versão entregue, para o agente corrigir em vez de reescrever do zero."""
+    if not feedback:
+        return []
+    parts = [
+        f"{heading} Notas do revisor humano (rejeição anterior)\n\n" + "\n".join(f"- {n}" for n in feedback)
+    ]
+    if previous.strip():
+        parts.append(
+            f"{heading} Última versão entregue\n\n"
+            "Parta deste texto: aplique as notas e preserve o que elas não pedem para mudar. Se algo nele "
+            "contrariar as fontes acima, valem as fontes.\n\n" + previous.strip()
+        )
+    return parts
+
+
+def previous_version(path: Path, feedback: list[str]) -> str:
+    """Conteúdo da última entrega (com edições humanas, se houve); vazio sem rejeição ou sem arquivo."""
+    return read_text_tolerant(path) if feedback and path.exists() else ""
+
+
 @dataclass
 class Generation(Generic[T]):
     value: T | None

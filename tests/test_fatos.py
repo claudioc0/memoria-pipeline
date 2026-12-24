@@ -88,6 +88,15 @@ def test_agent_writes_fatos_and_report(tmp_path):
     assert "3 fatos" in result.note and result.cost is not None
 
 
+def test_rejected_version_goes_with_the_note(tmp_path):
+    c = ctx(tmp_path, ["faltou o preço"])
+    (tmp_path / "pesquisa" / "fatos.md").write_text("fatos rejeitados", encoding="utf-8")
+    provider = FakeProvider([reply(GOOD)])
+    FatosAgent(provider, RULES)(c)
+    user = provider.requests[0].user
+    assert "faltou o preço" in user and "fatos rejeitados" in user
+
+
 def test_agent_retries_with_problems_then_gives_up_keeping_draft(tmp_path):
     bad = GOOD.replace("vendida em setembro de 2011", "vendida em outubro de 2012")
     provider = FakeProvider([reply(bad), reply(GOOD)])

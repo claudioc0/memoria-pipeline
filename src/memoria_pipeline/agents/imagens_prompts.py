@@ -15,7 +15,7 @@ from ..adapters import StageContext, StageResult
 from ..imagens import DEFAULT_MAX_IMAGES, parse_prompts
 from ..llm import LLMProvider
 from ..validators import Issue, blocking, paragraphs, split_body, strip_citations
-from .base import generate_validated, read_text_tolerant
+from .base import generate_validated, previous_version, read_text_tolerant, review_parts
 
 PROMPTS = re.compile(r"<prompts>(.*?)</prompts>", re.DOTALL)
 GREEN = re.compile(r"fundo\s+verde|green\s+background", re.IGNORECASE)
@@ -100,15 +100,18 @@ class ImagePromptsAgent:
 
     @staticmethod
     def _user_prompt(
-        roteiro: str, fatos: str, style: str, feedback: list[str], draft: str | None, issues: list[Issue]
+        roteiro: str,
+        fatos: str,
+        style: str,
+        feedback: list[str],
+        draft: str | None,
+        issues: list[Issue],
+        previous: str = "",
     ) -> str:
         parts = ["# Roteiro\n\n" + roteiro.strip(), "# fatos.md\n\n" + fatos.strip()]
         if style:
             parts.append("# Guia de estilo do vídeo\n\n" + style.strip())
-        if feedback:
-            parts.append(
-                "# Notas do revisor humano (rejeição anterior)\n\n" + "\n".join(f"- {n}" for n in feedback)
-            )
+        parts += review_parts(feedback, "" if draft else previous)
         if draft:
             parts.append("# Rascunho anterior\n\n" + draft.strip())
             parts.append(
@@ -133,10 +136,11 @@ class ImagePromptsAgent:
         style_path = ctx.video_dir / "imagens" / "estilo.md"
         style = read_text_tolerant(style_path) if style_path.exists() else ""
 
+        previous = previous_version(ctx.video_dir / "imagens" / "prompts.md", ctx.feedback)
         gen = generate_validated(
             self.provider,
             system_prompt(),
-            self._user_prompt(roteiro, fatos, style, ctx.feedback, None, []),
+            self._user_prompt(roteiro, fatos, style, ctx.feedback, None, [], previous),
             lambda draft, problems: self._user_prompt(roteiro, fatos, style, ctx.feedback, draft, problems),
             parse_reply,
             lambda text: validate_prompts(text, chapters, self.rules),

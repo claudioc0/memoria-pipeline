@@ -284,6 +284,15 @@ def test_agent_writes_validated_spec_and_montagem_compiles_it(tmp_path):
     )
 
 
+def test_rejected_scenes_go_with_the_note(tmp_path):
+    vd = video_dir(tmp_path)
+    (vd / "capitulos" / "01" / "cenas.json").write_text('{"versao": "rejeitada"}', encoding="utf-8")
+    provider = FakeProvider([reply(good_spec())])
+    CenasAgent(provider)(StageContext(BY_ID["cenas"], "01", "demo", vd, ["menos texto"]))
+    user = provider.requests[0].user
+    assert "menos texto" in user and '{"versao": "rejeitada"}' in user
+
+
 def test_agent_retries_with_issues_and_gives_up_keeping_the_draft(tmp_path):
     vd = video_dir(tmp_path)
     bad = good_spec()

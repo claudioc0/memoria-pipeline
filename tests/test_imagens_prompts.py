@@ -139,6 +139,14 @@ def test_feedback_and_style_guide_reach_the_model(tmp_path):
     assert "<!-- F" not in user  # citações do roteiro não vão para o gerador
 
 
+def test_rejected_prompts_go_with_the_note(tmp_path):
+    v = make(tmp_path, with_style=True)
+    (v / "imagens" / "prompts.md").write_text("prompts rejeitados", encoding="utf-8")
+    provider = FakeProvider([reply(GOOD)])
+    ImagePromptsAgent(provider)(ctx(v, feedback=["menos escuro"]))
+    assert "prompts rejeitados" in provider.requests[0].user
+
+
 def test_missing_inputs_fail_clearly(tmp_path):
     empty = tmp_path / "video"
     empty.mkdir()

@@ -12,7 +12,7 @@ from ..llm import LLMProvider, LLMRequest
 from ..rag import BM25, Chunk, Retriever, chunk_of, chunk_text, locate
 from ..state import Cost
 from ..validators import FACT_FULL, FatosRules, Issue, blocking, parse_facts, validate_fatos
-from .base import generate_validated, read_text_tolerant
+from .base import generate_validated, previous_version, read_text_tolerant, review_parts
 
 BODY = re.compile(r"<fatos>(.*?)</fatos>", re.DOTALL)
 QUERIES = re.compile(r"<consultas>(.*?)</consultas>", re.DOTALL)
@@ -114,12 +114,10 @@ class FatosAgent:
         draft: str | None,
         issues: list[Issue],
         retrieved: list[Chunk] | None = None,
+        previous: str = "",
     ) -> str:
         parts = [FatosAgent._context(dossie, retrieved)]
-        if feedback:
-            parts.append(
-                "# Notas do revisor humano (rejeição anterior)\n\n" + "\n".join(f"- {n}" for n in feedback)
-            )
+        parts += review_parts(feedback, "" if draft else previous)
         if draft:
             parts.append("# Rascunho anterior\n\n" + draft.strip())
             parts.append(
@@ -155,7 +153,14 @@ class FatosAgent:
         gen = generate_validated(
             self.provider,
             system_prompt(),
-            self._prompt(dossie, ctx.feedback, None, [], retrieved),
+            self._prompt(
+                dossie,
+                ctx.feedback,
+                None,
+                [],
+                retrieved,
+                previous_version(ctx.video_dir / "pesquisa" / "fatos.md", ctx.feedback),
+            ),
             lambda draft, problems: self._prompt(dossie, ctx.feedback, draft, problems, retrieved),
             parse_reply,
             lambda md: validate_fatos(md, dossie, self.rules),

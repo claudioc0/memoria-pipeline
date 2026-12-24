@@ -25,7 +25,7 @@ from ..validators import (
     validate_roteiro,
     validate_titulo,
 )
-from .base import generate_validated, read_text_tolerant
+from .base import generate_validated, previous_version, read_text_tolerant, review_parts
 
 TITLE = re.compile(r"<titulo>(.*?)</titulo>", re.DOTALL)
 BODY = re.compile(r"<roteiro>(.*?)</roteiro>", re.DOTALL)
@@ -52,6 +52,11 @@ def parse_reply(text: str) -> tuple[str, str]:  # (título, roteiro)
     return (title.group(1).strip() if title else ""), body.group(1).strip() + "\n"
 
 
+def render_reply(title: str, script: str) -> str:
+    """Formato da resposta; o título vai junto para o modelo não trocá-lo ao corrigir só o texto."""
+    return f"<titulo>{title}</titulo>\n<roteiro>\n{script.strip()}\n</roteiro>"
+
+
 class RoteiroAgent:
     def __init__(self, provider: LLMProvider, rules: RoteiroRules | None = None, max_attempts: int = 3):
         self.provider, self.rules, self.max_attempts = provider, rules, max_attempts
@@ -65,12 +70,11 @@ class RoteiroAgent:
         return rules
 
     @staticmethod
-    def _user_prompt(fatos: str, feedback: list[str], draft: str | None, issues: list[Issue]) -> str:
+    def _user_prompt(
+        fatos: str, feedback: list[str], draft: str | None, issues: list[Issue], previous: str = ""
+    ) -> str:
         parts = ["# fatos.md\n\n" + fatos.strip()]
-        if feedback:
-            parts.append(
-                "# Notas do revisor humano (rejeição anterior)\n\n" + "\n".join(f"- {n}" for n in feedback)
-            )
+        parts += review_parts(feedback, "" if draft else previous)
         if draft:
             parts.append("# Rascunho anterior\n\n" + draft.strip())
             parts.append(
@@ -81,6 +85,15 @@ class RoteiroAgent:
         else:
             parts.append("Escreva o título e o roteiro.")
         return "\n\n".join(parts)
+
+    @staticmethod
+    def _previous(ctx: StageContext) -> str:
+        script = split_body(previous_version(ctx.video_dir / "roteiro.md", ctx.feedback))
+        if not script.strip():
+            return ""
+        title = previous_version(ctx.video_dir / "titulo.txt", ctx.feedback).strip()
+        note = "(As citações <!-- F.. --> foram retiradas ao salvar; recoloque-as em cada parágrafo.)\n\n"
+        return note + render_reply(title, script)
 
     def __call__(self, ctx: StageContext) -> StageResult:
         fatos_path = ctx.video_dir / "pesquisa" / "fatos.md"
@@ -97,11 +110,11 @@ class RoteiroAgent:
         gen = generate_validated(
             self.provider,
             system_prompt(),
-            self._user_prompt(fatos, ctx.feedback, None, []),
+            self._user_prompt(fatos, ctx.feedback, None, [], self._previous(ctx)),
             retry,
             parse_reply,
             lambda r: validate_titulo(r[0], fatos, rules) + validate_roteiro(r[1], fatos, rules),
-            lambda r: r[1],
+            lambda r: render_reply(*r),
             self.max_attempts,
         )
         title, draft = gen.value or ("", "")

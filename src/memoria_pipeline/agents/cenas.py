@@ -20,7 +20,7 @@ from ..llm import LLMProvider
 from ..scenes import Asset, ChapterScenes, SceneRules, Timing, load_timing, parse_spec, validate_scenes
 from ..state import Cost
 from ..validators import Issue, blocking
-from .base import Generation, generate_validated, read_text_tolerant
+from .base import Generation, generate_validated, previous_version, read_text_tolerant, review_parts
 
 
 class ScenesValidationFailed(RuntimeError):
@@ -73,6 +73,7 @@ class CenasAgent:
         feedback: list[str],
         draft: str | None,
         issues: list[Issue],
+        previous: str = "",
     ) -> str:
         manifest = (
             "\n".join(
@@ -85,8 +86,7 @@ class CenasAgent:
             "## fatos.md\n\n" + fatos.strip(),
             "## Imagens disponíveis\n" + manifest,
         ]
-        if feedback:
-            parts.append("## Notas do revisor humano\n\n" + "\n".join(f"- {n}" for n in feedback))
+        parts += review_parts(feedback, "" if draft else previous, "##")
         if draft:
             parts.append("## Rascunho anterior\n\n" + draft.strip())
             parts.append(
@@ -112,8 +112,12 @@ class CenasAgent:
         def validate(spec: ChapterScenes) -> list[Issue]:
             return validate_scenes(spec, timing, fatos, assets, self.rules)[1]
 
+        previous = previous_version(ctx.video_dir / "capitulos" / item / "cenas.json", ctx.feedback)
+
         def prompt(d: str | None, probs: list[Issue]) -> str:
-            return self._prompt(item, narration, timing.duracao, fatos, assets, ctx.feedback, d, probs)
+            return self._prompt(
+                item, narration, timing.duracao, fatos, assets, ctx.feedback, d, probs, previous
+            )
 
         return generate_validated(
             self.provider,

@@ -127,6 +127,28 @@ def test_human_feedback_reaches_the_prompt(tmp_path):
     assert "abertura fraca" in provider.requests[0].user
 
 
+def test_rejected_version_goes_with_the_note_and_keeps_the_title(tmp_path):
+    bad = GOOD.replace("[pausa 0.8] ", "")
+    c = ctx(tmp_path, ["mantenha o título"])
+    (tmp_path / "roteiro.md").write_text("---\nvoz: X\n---\n\nTexto rejeitado.\n", encoding="utf-8")
+    (tmp_path / "titulo.txt").write_text("Título que fica?\n", encoding="utf-8")
+    provider = FakeProvider([reply(bad), reply(GOOD)])
+    RoteiroAgent(provider, RULES)(c)
+    first, second = (r.user for r in provider.requests)
+    assert (
+        "Texto rejeitado." in first and "<titulo>Título que fica?</titulo>" in first and "voz: X" not in first
+    )
+    # na correção vale o rascunho novo, com o título que ele trouxe
+    assert "Texto rejeitado." not in second and "<titulo>Como a empresa virou vermelha?</titulo>" in second
+
+
+def test_first_run_does_not_send_a_leftover_script(tmp_path):
+    (tmp_path / "roteiro.md").write_text("sobra antiga", encoding="utf-8")
+    provider = FakeProvider([reply(GOOD)])
+    RoteiroAgent(provider, RULES)(ctx(tmp_path))
+    assert "sobra antiga" not in provider.requests[0].user
+
+
 def test_missing_fatos_is_a_clear_error(tmp_path):
     c = StageContext(BY_ID["roteiro"], None, "demo", tmp_path, [])
     with pytest.raises(FileNotFoundError):
