@@ -83,6 +83,37 @@ afrouxa a checagem de fidelidade. Cada fato sai com sua origem em `fatos.fontes.
 recuperado). `Retriever` é uma interface de uma função: um recuperador por embeddings entra atrás dela e se compara
 com as mesmas métricas.
 
+## API e interface web
+
+`memoria-pipeline serve` sobe uma API HTTP (FastAPI) e uma página única para operar os portões no navegador: lista
+de execuções, estágios com status, painel do portão pendente com os artefatos abertos ali mesmo (texto e imagens),
+**aprovar** e **rejeitar com nota** (a nota vai para o agente na próxima tentativa). É a mesma máquina do CLI: a API
+usa o `Runner` e lê o `state.yaml`, então CLI, API e interface enxergam o mesmo estado.
+
+```bash
+pip install -e ".[api]"
+memoria-pipeline serve --stub                 # demonstração sem custo, em http://127.0.0.1:8000
+memoria-pipeline serve --agents anthropic     # agentes reais (usa a API e gera custo)
+```
+
+| Rota | O que faz |
+|---|---|
+| `POST /api/runs` | cria uma execução (`slug`, `tema`, `chapters`) |
+| `POST /api/runs/{slug}/run` · `/approve` · `/reject` | andam o grafo; respondem **202** e rodam em segundo plano |
+| `GET /api/runs/{slug}` | estágios, portão pendente, custo e o estado do trabalho (`job`) para consulta periódica |
+| `GET /api/runs/{slug}/events` · `/files?path=` | log de eventos e artefatos (só dentro de `video/`, só texto e imagem) |
+| `GET /api/runs` · `/api/report` · `/healthz` | lista, métricas por execução, saúde |
+
+Decisões de segurança: um trabalho por execução (409 se já houver); rejeitar exige nota; `MEMORIA_API_TOKEN` liga a
+autenticação por `Authorization: Bearer`, e **o servidor se recusa a escutar fora do endereço local sem token**; o
+slug e o caminho dos arquivos são validados contra saída da pasta; a página monta o DOM com `textContent` (nada do
+que vem do agente vira HTML). A documentação interativa fica em `/api/docs`.
+
+**Docker:** `docker build -t memoria-pipeline .` gera uma imagem com as versões do `uv.lock`, usuário sem
+privilégios, volume `/data` para as execuções e `HEALTHCHECK`. O CI constrói a imagem e testa `/healthz` e a
+autenticação. Para publicar numa nuvem basta apontar o serviço para a imagem, definir `MEMORIA_API_TOKEN` (e a chave
+do provedor, se usar `--agents`) e montar um volume em `/data`.
+
 ## Resultados medidos
 
 **Avaliação por mutação** (`memoria-pipeline eval`, roda no CI sem chave): 21 falhas do tipo que um modelo comete são
@@ -133,6 +164,7 @@ Por isso **não há aqui taxa de aprovação nem comparação com o fluxo manual
 | [`scenes.py`](src/memoria_pipeline/scenes.py), [`layout.py`](src/memoria_pipeline/layout.py), [`compiler.py`](src/memoria_pipeline/compiler.py) | Spec de cenas, layout determinístico, compilador para HyperFrames |
 | [`critic.py`](src/memoria_pipeline/critic.py) | Crítico visual: checagens por código e parecer do modelo |
 | [`rag.py`](src/memoria_pipeline/rag.py) | Divisão em trechos com deslocamentos, BM25, localização de citações |
+| [`api.py`](src/memoria_pipeline/api.py), [`web/`](src/memoria_pipeline/web) | API HTTP, trabalhos em segundo plano, interface web dos portões |
 | [`evals.py`](src/memoria_pipeline/evals.py), [`metrics.py`](src/memoria_pipeline/metrics.py) | Avaliação por mutação e métricas por execução |
 | [`docs/`](docs) | Estágios, plano, fronteira de publicação, manifesto de extração |
 

@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>memoria-pipeline</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#262b36; --text:#e6e8ee; --dim:#8b93a7; --ok:#3fb27f; --warn:#e0a93b; --bad:#e5594f; --accent:#6ea8fe; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 system-ui, "Segoe UI", sans-serif; }
+  header { display:flex; gap:12px; align-items:center; padding:10px 18px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:15px; margin:0; font-weight:600; }
+  header .sp { flex:1; }
+  main { display:grid; grid-template-columns: 280px 1fr; min-height: calc(100vh - 49px); }
+  aside { border-right:1px solid var(--line); padding:14px; }
+  section { padding:18px 22px; max-width: 980px; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); margin:18px 0 8px; }
+  input, textarea, button { font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:6px 9px; }
+  input, textarea { width:100%; }
+  textarea { min-height:64px; resize:vertical; }
+  button { cursor:pointer; }
+  button:hover:not(:disabled) { border-color:var(--accent); }
+  button:disabled { opacity:.45; cursor:default; }
+  button.primary { background:#1d3b6b; border-color:#2b5aa6; }
+  button.ok { background:#16392b; border-color:#25664b; }
+  button.bad { background:#40201d; border-color:#7a3530; }
+  .run { display:block; width:100%; text-align:left; margin-bottom:6px; }
+  .run.sel { border-color:var(--accent); }
+  .run small { display:block; color:var(--dim); }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .stage { display:grid; grid-template-columns: 150px 1fr auto; gap:10px; padding:7px 10px; border-bottom:1px solid var(--line); align-items:center; }
+  .chip { font-size:12px; padding:1px 8px; border-radius:99px; border:1px solid var(--line); color:var(--dim); white-space:nowrap; }
+  .chip.done, .chip.approved { color:var(--ok); border-color:#25664b; }
+  .chip.awaiting_approval { color:var(--warn); border-color:#7a5d1d; }
+  .chip.failed, .chip.rejected { color:var(--bad); border-color:#7a3530; }
+  .chip.running { color:var(--accent); border-color:#2b5aa6; }
+  .dim { color:var(--dim); }
+  .gate { background:var(--panel); border:1px solid #7a5d1d; border-radius:8px; padding:14px 16px; margin:14px 0; }
+  .gate h3 { margin:0 0 4px; font-size:15px; }
+  .artifact { margin:8px 0; }
+  .artifact summary { cursor:pointer; color:var(--accent); }
+  pre { background:#0b0d11; border:1px solid var(--line); border-radius:6px; padding:10px; overflow:auto; max-height:360px; white-space:pre-wrap; margin:6px 0 0; font:12px/1.5 ui-monospace, Consolas, monospace; }
+  img.preview { max-width:100%; max-height:320px; border-radius:6px; border:1px solid var(--line); margin-top:6px; }
+  .banner { padding:8px 12px; border-radius:6px; margin:10px 0; background:var(--panel); border:1px solid var(--line); }
+  .banner.bad { border-color:#7a3530; color:#f0a09a; }
+  .banner.info { border-color:#2b5aa6; }
+  .ev { font:12px/1.6 ui-monospace, Consolas, monospace; color:var(--dim); }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; } aside { border-right:0; border-bottom:1px solid var(--line); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>memoria-pipeline</h1>
+  <span class="dim">portões de aprovação</span>
+  <span class="sp"></span>
+  <input id="token" type="password" placeholder="token (se o servidor exigir)" style="width:220px" autocomplete="off">
+</header>
+<main>
+  <aside>
+    <h2 style="margin-top:0">Execuções</h2>
+    <div id="runs"></div>
+    <h2>Nova execução</h2>
+    <form id="new">
+      <input id="n-slug" placeholder="slug (ex.: viacao-exemplo)" required pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}" style="margin-bottom:6px">
+      <input id="n-tema" placeholder="tema" required maxlength="300" style="margin-bottom:6px">
+      <div class="row"><input id="n-ch" type="number" min="1" max="30" value="7" style="width:70px"><span class="dim">capítulos</span><span style="flex:1"></span><button class="primary" type="submit">Criar</button></div>
+    </form>
+    <div id="side-msg" class="dim" style="margin-top:8px"></div>
+  </aside>
+  <section id="view"><p class="dim">Escolha uma execução ou crie uma nova.</p></section>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const tokenBox = $("token");
+tokenBox.value = localStorage.getItem("mp-token") || "";
+tokenBox.addEventListener("change", () => { localStorage.setItem("mp-token", tokenBox.value); refreshRuns(); });
+
+let current = null;       // slug aberto
+let timer = null;
+const openFiles = new Set();
+
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null) continue;
+    if (k === "class") e.className = v; else if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v);
+  }
+  for (const k of kids.flat()) if (k != null) e.append(k.nodeType ? k : document.createTextNode(String(k)));
+  return e;
+}
+
+async function api(path, opts = {}) {
+  const headers = { "Content-Type": "application/json" };
+  if (tokenBox.value) headers["Authorization"] = "Bearer " + tokenBox.value;
+  const res = await fetch(path, { ...opts, headers });
+  if (!res.ok) {
+    let msg = res.statusText;
+    try { const j = await res.json(); msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch (_) {}
+    throw new Error(res.status + " · " + msg);
+  }
+  return res.headers.get("content-type")?.includes("json") ? res.json() : res;
+}
+
+async function refreshRuns() {
+  try {
+    const rows = await api("/api/runs");
+    const box = $("runs");
+    box.replaceChildren(...rows.map((r) => el("button", { class: "run" + (r.slug === current ? " sel" : ""), onclick: () => openRun(r.slug) },
+      r.slug, el("small", {}, r.running ? "rodando…" : r.gate ? "⏸ " + r.gate : r.tema))));
+    if (!rows.length) box.replaceChildren(el("p", { class: "dim" }, "Nenhuma execução ainda."));
+    $("side-msg").textContent = "";
+  } catch (e) { $("side-msg").textContent = e.message; }
+}
+
+$("new").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  try {
+    const r = await api("/api/runs", { method: "POST", body: JSON.stringify({ slug: $("n-slug").value, tema: $("n-tema").value, chapters: Number($("n-ch").value) }) });
+    $("n-slug").value = ""; $("n-tema").value = "";
+    await refreshRuns(); openRun(r.slug);
+  } catch (e) { $("side-msg").textContent = e.message; }
+});
+
+function openRun(slug) { current = slug; openFiles.clear(); refreshRuns(); render(); }
+
+async function act(action, body) {
+  try { await api(`/api/runs/${current}/${action}`, { method: "POST", body: JSON.stringify(body || {}) }); }
+  catch (e) { flash(e.message); }
+  render();
+}
+function flash(msg) { const b = $("flash"); if (b) b.textContent = msg; }
+
+async function loadFile(slug, path, holder) {
+  holder.replaceChildren(el("span", { class: "dim" }, "carregando…"));
+  const headers = tokenBox.value ? { Authorization: "Bearer " + tokenBox.value } : {};
+  try {
+    const url = `/api/runs/${slug}/files?path=${encodeURIComponent(path)}`;
+    const res = await fetch(url, { headers });
+    if (!res.ok) throw new Error((await res.json()).detail || res.statusText);
+    if ((res.headers.get("content-type") || "").startsWith("image/")) {
+      const img = el("img", { class: "preview", alt: path });
+      img.src = URL.createObjectURL(await res.blob());
+      holder.replaceChildren(img);
+    } else {
+      const j = await res.json();
+      holder.replaceChildren(el("pre", {}, j.text + (j.truncated ? "\n… (cortado)" : "")));
+    }
+  } catch (e) { holder.replaceChildren(el("span", { class: "dim" }, "não foi possível abrir: " + e.message)); }
+}
+
+function gatePanel(run) {
+  const g = run.gate;
+  if (!g) return null;
+  const where = g.item ? ` (capítulo ${g.item})` : "";
+  const note = el("textarea", { id: "note", placeholder: "Ao rejeitar, diga o que ajustar — o agente recebe esta nota na próxima tentativa." });
+  const busy = run.job && run.job.state === "running";
+  const arts = (g.artifacts || []).map((p) => {
+    const holder = el("div", {});
+    const d = el("details", { class: "artifact" }, el("summary", {}, p), holder);
+    d.addEventListener("toggle", () => { if (d.open) { openFiles.add(p); loadFile(run.slug, p, holder); } else openFiles.delete(p); });
+    if (openFiles.has(p)) { d.open = true; }
+    return d;
+  });
+  return el("div", { class: "gate" },
+    el("h3", {}, (g.gate === "manual" ? "Passo manual — " : "Aprovação — ") + g.title + where),
+    g.note ? el("div", { class: "dim" }, g.note) : null,
+    g.note_atual ? el("div", { class: "dim" }, "resultado: " + g.note_atual) : null,
+    g.gate === "manual" && g.writes.length ? el("div", { class: "dim" }, "esperado: " + g.writes.join(", ")) : null,
+    ...arts, note,
+    el("div", { class: "row", style: "margin-top:8px" },
+      el("button", { class: "ok", disabled: busy ? "" : null, onclick: () => act("approve", { note: note.value }) }, "Aprovar"),
+      el("button", { class: "bad", disabled: busy ? "" : null, onclick: () => { if (!note.value.trim()) return flash("Explique o que ajustar para rejeitar."); act("reject", { note: note.value }); } }, "Rejeitar")));
+}
+
+async function render() {
+  if (!current) return;
+  clearTimeout(timer);
+  let run;
+  try { run = await api(`/api/runs/${current}`); }
+  catch (e) { $("view").replaceChildren(el("div", { class: "banner bad" }, e.message)); return; }
+  const job = run.job, busy = job && job.state === "running";
+  const failed = run.stages.find((s) => s.status === "failed");
+  const open = new Set([...document.querySelectorAll("#view details[open] summary")].map((s) => s.textContent));
+
+  const view = $("view");
+  view.replaceChildren(...[
+    el("h2", { style: "margin-top:0" }, run.slug),
+    el("div", {}, run.tema),
+    el("div", { class: "dim" }, `custo US$ ${run.cost.usd.toFixed(2)} · ${run.cost.input_tokens} tokens in / ${run.cost.output_tokens} out · ${run.cost.seconds.toFixed(0)} s`),
+    el("div", { id: "flash", class: "dim" }),
+    busy ? el("div", { class: "banner info" }, `Rodando (${job.action})… esta tela atualiza sozinha.`) : null,
+    job && job.state === "error" ? el("div", { class: "banner bad" }, "Erro: " + job.error) : null,
+    failed && !busy ? el("div", { class: "banner bad" }, `Falhou em ${failed.title}: ${failed.note || "ver eventos"}. Corrija e rode de novo.`) : null,
+    gatePanel(run),
+    el("div", { class: "row", style: "margin:12px 0" },
+      el("button", { class: "primary", disabled: busy || run.gate ? "" : null, onclick: () => act("run") }, run.gate ? "Aguardando decisão" : "Rodar até o próximo portão")),
+    el("h2", {}, "Estágios"),
+    ...run.stages.map((s) => el("div", { class: "stage" },
+      el("span", { class: "chip " + s.status }, s.status.replace("_", " ")),
+      el("span", {}, s.title, " ", el("span", { class: "dim" }, s.kind + (s.attempts > 1 ? ` · ${s.attempts} tentativas` : "") + (Object.keys(s.items).length ? ` · ${Object.values(s.items).filter((x) => x === "done" || x === "approved").length}/${Object.keys(s.items).length} cap.` : ""))),
+      el("span", { class: "dim" }, s.usd ? "US$ " + s.usd.toFixed(2) : ""))),
+    el("h2", {}, "Eventos"),
+    el("div", { id: "events", class: "ev" })].filter(Boolean));
+  for (const d of view.querySelectorAll("details")) if (open.has(d.firstChild.textContent)) d.open = true;
+
+  api(`/api/runs/${current}/events?limit=12`).then((evs) => {
+    const box = $("events");
+    if (box) box.replaceChildren(...evs.reverse().map((e) => el("div", {}, `${e.at.slice(11, 19)} ${e.event} ${e.stage || ""}${e.item ? "@" + e.item : ""}`)));
+  }).catch(() => {});
+  refreshRuns();
+  if (busy) timer = setTimeout(render, 1500);
+}
+
+refreshRuns();
+</script>
+</body>
+</html>

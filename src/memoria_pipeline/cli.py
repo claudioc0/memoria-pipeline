@@ -1,4 +1,4 @@
-"""Linha de comando: init, import-legacy, status, run, approve, reject, events.
+"""Linha de comando: init, import-legacy, status, run, approve, reject, events, serve.
 
 Adaptadores: `--stub` percorre o grafo inteiro sem custo (demonstração); com `MEMORIA_LEGACY_DIR` apontando para a
 pasta do pipeline original, os estágios determinísticos rodam os scripts de lá; sem nenhum dos dois, todo estágio vira
@@ -19,21 +19,26 @@ from .runner import Outcome, Runner, run_dir_for
 from .state import VideoState
 
 
-def _registry(args: argparse.Namespace) -> Registry:
-    if args.stub:
+def registry_from_options(stub: bool, agents: str | None, visual_review: bool = False) -> Registry:
+    """Adaptadores conforme as opções. `agents` None = sem LLM; "" = provedor padrão; "anthropic"/"gemini"."""
+    if stub:
         return stub_registry()
     registry: Registry = {}
     legacy = os.environ.get("MEMORIA_LEGACY_DIR")
     if legacy:
         registry.update(legacy_registry(Path(legacy), os.environ.get("MEMORIA_RENDER_TMP")))
-    if getattr(args, "agents", None) is not None:  # chamadas reais à API: só quando pedido explicitamente
+    if agents is not None:  # chamadas reais à API: só quando pedido explicitamente
         from .agents import agent_registry
         from .llm import provider_from_env
 
-        registry.update(
-            agent_registry(provider_from_env(args.agents or None), getattr(args, "visual_review", False))
-        )
+        registry.update(agent_registry(provider_from_env(agents or None), visual_review))
     return registry
+
+
+def _registry(args: argparse.Namespace) -> Registry:
+    return registry_from_options(
+        args.stub, getattr(args, "agents", None), getattr(args, "visual_review", False)
+    )
 
 
 def _show(out: Outcome) -> int:
@@ -157,6 +162,27 @@ def cmd_eval(args: argparse.Namespace) -> int:
     return 0 if rep.ok else 1
 
 
+def cmd_serve(args: argparse.Namespace) -> int:
+    try:
+        import uvicorn
+
+        from .api import create_app, token_from_env
+    except ImportError:
+        print("faltam as dependências da API: pip install 'memoria-pipeline[api]'")
+        return 1
+    token = token_from_env()
+    if args.host not in ("127.0.0.1", "localhost", "::1") and not token:
+        print("recusado: para escutar fora do endereço local defina MEMORIA_API_TOKEN")
+        return 1
+    runs = Path(args.runs_dir)
+    runs.mkdir(parents=True, exist_ok=True)
+    app = create_app(
+        runs, lambda: registry_from_options(args.stub, args.agents, args.visual_review), token=token
+    )
+    uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="memoria-pipeline", description=__doc__.split("\n")[0])
     ap.add_argument("--runs-dir", default="runs", help="pasta das execuções (padrão: ./runs)")
@@ -213,6 +239,16 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("eval", help="avaliação por mutação dos validadores (offline, sem custo)")
     p.set_defaults(fn=cmd_eval)
+
+    p = sub.add_parser("serve", help="API HTTP e interface web dos portões (precisa do extra [api])")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8000)
+    p.add_argument("--stub", action="store_true", help="adaptadores de mentira (demonstração)")
+    p.add_argument(
+        "--agents", nargs="?", const="", default=None, metavar="PROVEDOR", help="liga os agentes de LLM"
+    )
+    p.add_argument("--visual-review", action="store_true")
+    p.set_defaults(fn=cmd_serve)
 
     args = ap.parse_args(argv)
     if args.cmd in ("status", "events", "report", "eval", "search"):

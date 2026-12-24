@@ -1,0 +1,9 @@
+runs/
+.venv/
+.git/
+.env*
+.secrets/
+.cache/
+tests/
+*.mp4
+*.wav
